@@ -22,9 +22,10 @@ struct AppleProviderAdapterTests {
     }
 
     func request(_ reason: RouteReason = .initial, session: SessionID = SessionID(),
-                 generation: RouteGeneration = RouteGeneration(0), fix: FixRequirement = .initial) -> NavigationRouteRequest {
+                 generation: RouteGeneration = RouteGeneration(0), fix: FixRequirement = .initial,
+                 preferences: RoutePreferences = RoutePreferences()) -> NavigationRouteRequest {
         NavigationRouteRequest(operationID: UUID(), session: session, generation: generation, target: target,
-                               title: "Office", preferences: RoutePreferences(), reason: reason,
+                               title: "Office", preferences: preferences, reason: reason,
                                alternatives: reason == .initial, fix: fix)
     }
 
@@ -102,6 +103,36 @@ struct AppleProviderAdapterTests {
         provider.cancelPreparation(r.operationID)
         directions.answer(.success([FakeDirections.route(from: origin)]))
         #expect(results.isEmpty && directions.cancels == 1)
+    }
+
+    @Test func bothAvoidanceSettingsReachDirectionsForInitialAndRerouteRequests() throws {
+        let preferences = RoutePreferences(avoidTolls: true, avoidHighways: true)
+        let initial = request(preferences: preferences)
+        location.deliver(origin, clock: timers.clock)
+        var prepared: PreparedRoute?
+        provider.prepareRoute(initial) { prepared = try? $0.get() }
+        directions.answer(.success([FakeDirections.route(from: origin)]))
+        let route = try #require(prepared)
+        #expect(provider.commitPreparedRoute(route.handle, option: 0))
+        provider.startGuidance()
+        provider.prepareRoute(request(.offRoute, session: initial.session, generation: .init(1), fix: .current,
+                                      preferences: preferences)) { _ in }
+        #expect(directions.queries.count == 2)
+        #expect(directions.queries.allSatisfy { $0.avoidTolls && $0.avoidHighways })
+    }
+
+    @Test func locationPermissionRevokedDuringGuidancePublishesANonGuidingFailure() throws {
+        let route = try prepare([FakeDirections.route(from: origin)])
+        #expect(provider.commitPreparedRoute(route.handle, option: 0))
+        var snapshots: [NavigationSnapshot] = []
+        provider.onSnapshot = { snapshots.append($0) }
+        provider.startGuidance()
+        let active = try #require(snapshots.last)
+        #expect(active.state == .active && active.step != nil)
+        location.onAuthorizationDenied?()
+        let failure = try #require(snapshots.last)
+        #expect(failure.state == .failed(.locationPermissionDenied))
+        #expect(failure.session == active.session && failure.step == nil && failure.measurementAt == nil)
     }
 
     @Test func startCheckNeedsACurrentPositionNearTheStart() throws {
