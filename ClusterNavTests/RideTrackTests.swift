@@ -292,7 +292,7 @@ struct RideTrackTests {
         #expect(shared.segments.flatMap { $0 }.allSatisfy {
             $0.coordinate.distance(to: home) > 500 && $0.coordinate.distance(to: destination) > 500
         })
-        #expect(shared.segments.map(\.count) == [11, 11], "the pass back near the start is removed and leaves a gap")
+        #expect(shared.segments.map(\.count) == [10, 10], "the pass back near the start is removed and leaves a gap")
         #expect(shared.pointCount < track.pointCount && track.pointCount == 33, "the stored track is untouched")
         #expect(!shared.gpx.contains("lat=\"12.97\""), "the starting point is not in the file")
         #expect(shared.gpx.components(separatedBy: "<trkseg>").count == 3)
@@ -300,6 +300,48 @@ struct RideTrackTests {
         let short = RideTrack(id: RideID(), startedAt: start, consentEpoch: "e", endedAt: start, complete: true,
                               segments: [[north(0), north(200), north(400)]])
         #expect(short.hidingEnds().pointCount == 0, "a ride that never left the area shares nothing")
+    }
+
+    @Test func privacyTrimUsesAccurateAnchorsAndOmitsAmbiguousEndpoints() throws {
+        func north(_ metres: Double, accuracy: Double = 5) -> RideTrackPoint {
+            RideTrackPoint(coordinate: Coordinate(latitude: 12.97 + metres / 110_574, longitude: 77.59)!,
+                           timestamp: start.addingTimeInterval(metres), horizontalAccuracy: accuracy)
+        }
+        let first = north(0), last = north(4_000)
+        let before = north(-900, accuracy: 1_000), after = north(4_900, accuracy: 1_000)
+        let accurate = stride(from: 0.0, through: 4_000, by: 100).map { north($0) }
+        let track = RideTrack(id: RideID(), startedAt: start, consentEpoch: "synthetic", endedAt: start,
+                              complete: true, segments: [[before], accurate, [after]])
+        let visible = track.hidingEnds().segments.flatMap { $0 }
+        #expect(!visible.isEmpty && !visible.contains(before) && !visible.contains(after))
+        #expect(visible.allSatisfy { point in
+            point.coordinate.distance(to: first.coordinate) > 500 && point.coordinate.distance(to: last.coordinate) > 500
+        })
+        var untrusted = track
+        untrusted.segments = [[before, after]]
+        #expect(untrusted.hidingEnds().pointCount == 0)
+    }
+
+    @Test func theGPXDocumentExportsThePreviewSnapshotWhileTheRecordingChanges() throws {
+        let store = RideTrackStore(directory: directory, defaults: defaults)
+        let id = RideID()
+        store.setEnabled(true)
+        store.begin(id, startedAt: start)
+        func add(_ north: Double, at elapsed: TimeInterval) {
+            let time = start.addingTimeInterval(elapsed)
+            store.add(LocationSample(coordinate: Coordinate(latitude: 12.97 + north / 110_574, longitude: 77.59)!,
+                                     horizontalAccuracy: 5, timestamp: time), now: time)
+        }
+        add(0, at: 0)
+        add(1_000, at: 1)
+        add(2_000, at: 2)
+        let preview = try #require(store.route(id)).hidingEnds()
+        #expect(preview.pointCount == 1)
+        add(3_000, at: 3)
+        let latest = try #require(store.route(id)).hidingEnds()
+        #expect(latest.pointCount == 2)
+        let document = RideRecapGPXDocument(track: preview)
+        #expect(document.data == Data(preview.gpx.utf8) && document.data != Data(latest.gpx.utf8))
     }
 
     @Test func recapGeometryMeasuresWithinSegmentsAndFitsEveryPoint() throws {

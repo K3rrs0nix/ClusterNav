@@ -20,16 +20,33 @@ struct RideTrack: Codable, Identifiable, Equatable, Sendable {
 
     static let privacyRadiusMetres = 500.0
 
-    /// A copy for sharing without every point within `radius` of where the recording
-    /// started and ended, so the two places themselves are not in the file. A removed
-    /// stretch leaves a gap; what remains on either side of it is never joined.
+    /// A copy for sharing. Use the first and last guidance-quality fixes as anchors,
+    /// omit uncertain leading/trailing fixes, and widen the zones by the reported
+    /// endpoint uncertainty. A removed stretch leaves a gap in the exported route.
     func hidingEnds(within radius: Double = RideTrack.privacyRadiusMetres) -> RideTrack {
         let points = segments.flatMap { $0 }
-        guard let first = points.first?.coordinate, let last = points.last?.coordinate else { return self }
         var shared = self
+        func reliable(_ point: RideTrackPoint) -> Bool {
+            (0...FixRequirement.current.maxAccuracy).contains(point.horizontalAccuracy)
+        }
+        guard let first = points.firstIndex(where: reliable), let last = points.lastIndex(where: reliable),
+              let start = points.first, let end = points.last,
+              start.horizontalAccuracy.isFinite, start.horizontalAccuracy >= 0,
+              end.horizontalAccuracy.isFinite, end.horizontalAccuracy >= 0 else {
+            shared.segments = []
+            return shared
+        }
+        // Protect the plausible area around even a coarse endpoint, not just the
+        // better anchor: the rider may have moved since the last accurate fix.
+        let anchors = [points[first], points[last], start, end]
+        var offset = 0
         shared.segments = segments.flatMap { segment in
-            segment.split { $0.coordinate.distance(to: first) <= radius || $0.coordinate.distance(to: last) <= radius }
-                .map(Array.init)
+            defer { offset += segment.count }
+            return segment.enumerated().split { index, point in
+                !(first...last).contains(offset + index) || anchors.contains { anchor in
+                    point.coordinate.distance(to: anchor.coordinate) <= radius + anchor.horizontalAccuracy
+                }
+            }.map { $0.map(\.element) }
         }
         return shared
     }

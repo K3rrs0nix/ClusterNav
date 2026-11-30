@@ -7,7 +7,7 @@ struct RideRecapDetailView: View {
     @Environment(\.dismiss) private var dismiss
     let id: RideID
 
-    @State private var confirmingExport = false
+    @State private var sharingTrack: RideTrack?
     @State private var confirmingDelete = false
     @State private var showingExporter = false
     @State private var exportDocument: RideRecapGPXDocument?
@@ -54,7 +54,7 @@ struct RideRecapDetailView: View {
 
                 Section {
                     Button {
-                        confirmingExport = true
+                        sharingTrack = track
                     } label: {
                         Label("Export GPX", systemImage: "square.and.arrow.up")
                     }
@@ -75,12 +75,10 @@ struct RideRecapDetailView: View {
         .navigationTitle("Ride recap")
         .navigationBarTitleDisplayMode(.inline)
         // The file picker opens only once this sheet has gone: two can't be presented at once.
-        .sheet(isPresented: $confirmingExport, onDismiss: { showingExporter = exportDocument != nil }) {
-            if let track = model.tracks.route(id) {
-                RideRecapExportSheet(track: track) { hideEnds in
-                    confirmingExport = false
-                    prepareExport(hidingEnds: hideEnds)
-                }
+        .sheet(item: $sharingTrack, onDismiss: { showingExporter = exportDocument != nil }) { track in
+            RideRecapExportSheet(track: track) { previewed in
+                exportDocument = RideRecapGPXDocument(track: previewed)
+                sharingTrack = nil
             }
         }
         .confirmationDialog("Delete this recap?", isPresented: $confirmingDelete, titleVisibility: .visible) {
@@ -115,14 +113,6 @@ struct RideRecapDetailView: View {
             }
     }
 
-    private func prepareExport(hidingEnds: Bool) {
-        guard let gpx = model.tracks.exportGPX(id, hidingEnds: hidingEnds) else {
-            actionError = "This recap is no longer available to export."
-            return
-        }
-        exportDocument = RideRecapGPXDocument(gpx: gpx)
-    }
-
     private static func status(_ track: RideTrack) -> String {
         if track.endedAt == nil { return "Unfinished" }
         return track.complete ? "Complete" : "Incomplete"
@@ -138,7 +128,7 @@ struct RideRecapDetailView: View {
 private struct RideRecapExportSheet: View {
     @Environment(\.dismiss) private var dismiss
     let track: RideTrack
-    let export: (Bool) -> Void
+    let export: (RideTrack) -> Void
     @State private var hideEnds = true
 
     var body: some View {
@@ -150,12 +140,12 @@ private struct RideRecapExportSheet: View {
                     Toggle("Hide the start and end", isOn: $hideEnds)
                         .accessibilityIdentifier("hideEndsToggle")
                 } footer: {
-                    Text("Leaves out every recorded point within \(Int(RideTrack.privacyRadiusMetres)) m of where this recording started and ended, such as your home or workplace.")
+                    Text("Leaves out at least \(Int(RideTrack.privacyRadiusMetres)) m around the recorded start and end. Less accurate GPS can hide more of the track.")
                 }
 
                 Section {
                     if geometry.segments.isEmpty {
-                        Text("Nothing is left to share: the whole ride was within \(Int(RideTrack.privacyRadiusMetres)) m of its start or end.")
+                        Text("Nothing is left to share with the start and end hidden.")
                             .foregroundStyle(.secondary)
                     } else {
                         RideRecapMap(track: shared, geometry: geometry)
@@ -170,7 +160,7 @@ private struct RideRecapExportSheet: View {
 
                 Section {
                     Button {
-                        export(hideEnds)
+                        export(shared)
                     } label: {
                         Text("Choose where to save").font(.headline).frame(maxWidth: .infinity, minHeight: 44)
                     }
@@ -190,13 +180,13 @@ private struct RideRecapExportSheet: View {
     }
 }
 
-private struct RideRecapGPXDocument: FileDocument {
+struct RideRecapGPXDocument: FileDocument {
     static let contentType = UTType(filenameExtension: "gpx", conformingTo: .xml) ?? .xml
     static var readableContentTypes: [UTType] { [contentType] }
     let data: Data
 
-    init(gpx: String) {
-        data = Data(gpx.utf8)
+    init(track: RideTrack) {
+        data = Data(track.gpx.utf8)
     }
 
     init(configuration: ReadConfiguration) throws {
