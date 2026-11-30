@@ -104,11 +104,12 @@ final class SpyProvider: LiveNavigationProvider {
     func setFollowAnimations(_ enabled: Bool) {}
     /// Runs inside startGuidance(), like a real provider handling a fresh cached fix.
     var onStartGuidance: (() -> Void)?
+    var onStop: (() -> Void)?
     func startGuidance() {
         started += 1
         onStartGuidance?()
     }
-    func stop() { stops += 1 }
+    func stop() { stops += 1; onStop?() }
 }
 
 @MainActor

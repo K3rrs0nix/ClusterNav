@@ -166,7 +166,7 @@ final class AppModel {
     @ObservationIgnored var expandLink: (URL) async -> URL? = { await LinkExpander.expand($0) }
     @ObservationIgnored private var fixture: FixtureNavigationSource?
     @ObservationIgnored private var lastLinkSummary: DiagnosticsLog.LinkSummary?
-    @ObservationIgnored private let liveActivity: RideLiveActivity
+    @ObservationIgnored let liveActivity: RideLiveActivity
     @ObservationIgnored private let calls: CallStateSource
     @ObservationIgnored private var callInProgress = false
     @ObservationIgnored private var consoleHoldsStatus = false
@@ -821,29 +821,30 @@ final class AppModel {
         let opensPreview = reason == .initial || reason == .recovery || reason == .nextLeg
         if opensPreview {
             guard termsAccepted else {
-                stage = .failed(pending, "Accept the navigation notice first.")
+                refuseRoute(reason, pending: pending, message: "Accept the navigation notice first.")
                 return
             }
             switch locationAuthorization() {
             case .denied, .restricted:
                 record(.permission(.locationDenied))
-                stage = .failed(pending, "Location access is off. Enable it in Settings > ClusterNav > Location.")
+                refuseRoute(reason, pending: pending, message: "Location access is off. Enable it in Settings > ClusterNav > Location.")
                 return
             case .notDetermined:
                 locationManager.requestWhenInUseAuthorization()
-                stage = .failed(pending, "Allow location access when asked, then tap Try again.")
+                refuseRoute(reason, pending: pending, message: "Allow location access when asked, then try again.")
                 return
             default:
                 break
             }
-        } else if reason.keepsSession || reason == .replacement {
-            guard provider.supportsTransactionalReplacement || reason.keepsSession else {
-                routeOperation = .failed(reason, "This navigation provider can't change the route during a ride.")
-                return
-            }
+        } else if reason == .replacement, !provider.supportsTransactionalReplacement {
+            refuseRoute(reason, pending: pending, message: "This navigation provider can't change the route during a ride.")
+            return
         }
         if operation != nil {
-            // One calculation at a time: a second tap or an automatic trigger joins it.
+            // A reroute can join another reroute. A different destination cannot.
+            if reason == .replacement {
+                refuseRoute(reason, pending: pending, message: "Another route calculation is in progress. Try your route change again after it finishes.")
+            }
             return
         }
 
@@ -854,12 +855,12 @@ final class AppModel {
             record(.routeRequest(.authorized))
         case .failure(let denial):
             record(.routeRequest(.init(denial)))
-            guard denial != .requestInFlight else { return }
-            if opensPreview {
-                stage = .failed(pending, Self.message(for: denial))
-            } else if reason != .offRoute {
-                routeOperation = .failed(reason, Self.message(for: denial))
-            }
+            refuseRoute(reason, pending: pending, message: Self.message(for: denial))
+            return
+        }
+        if reason == .replacement, let item = pending.inboxItem, !inbox.setStatus(item, .accepted) {
+            routeGate.finish(ticket)
+            refuseRoute(reason, pending: pending, message: "Couldn't save the destination's status, so no route was requested.")
             return
         }
 
@@ -888,6 +889,22 @@ final class AppModel {
         provider.prepareRoute(request) { [weak self] result in self?.prepared(id, result) }
     }
 
+    private func refuseRoute(_ reason: RouteReason, pending: PendingDestination, message: String) {
+        switch reason {
+        case .nextLeg:
+            routeOptions = []
+            selectedRouteID = nil
+            stage = .atStop(pending)
+            routeOperation = .failed(.nextLeg, message)
+        case .initial, .recovery:
+            stage = .failed(pending, message)
+        case .manual, .replacement:
+            routeOperation = .failed(reason, message)
+        case .offRoute: return
+        }
+        updateHealth()
+    }
+
     /// Cancels and releases the calculation in flight, if any, and clears its status.
     private func retireOperation() {
         if let op = operation {
@@ -914,6 +931,9 @@ final class AppModel {
     /// The answer to the calculation `id`. Answers for anything else are ignored.
     private func prepared(_ id: UUID, _ result: Result<PreparedRoute, RouteRequestFailure>) {
         guard let op = operation, op.id == id else { return }
+        let keepReplacementMessage: Bool = if op.reason.keepsSession, case .failed(.replacement, _) = routeOperation {
+            true
+        } else { false }
         finishOperation(op)
         switch result {
         case .failure(let failure):
@@ -925,7 +945,7 @@ final class AppModel {
                 stage = .atStop(op.pending)
                 routeOperation = .failed(.nextLeg, failure.message)
             case .manual, .offRoute, .replacement:
-                routeOperation = .failed(op.reason, failure.message)
+                if !keepReplacementMessage { routeOperation = .failed(op.reason, failure.message) }
             }
         case .success(let route):
             record(.routeRequest(.succeeded))
@@ -949,14 +969,14 @@ final class AppModel {
             case .manual, .offRoute:
                 guard isRiding, provider?.commitPreparedRoute(route.handle, option: route.options[0].id) == true,
                       coordinator.session == op.session else {
-                    routeOperation = .failed(op.reason, "The new route couldn't be used.")
+                    if !keepReplacementMessage { routeOperation = .failed(op.reason, "The new route couldn't be used.") }
                     break
                 }
                 coordinator.replaceRoute()
                 ride = op.context
                 recovery.commit(op.context, startedAt: rideStartedAt ?? clock.wallNow, now: clock.wallNow)
                 history.breakSegment()
-                routeOperation = .idle
+                if !keepReplacementMessage { routeOperation = .idle }
             case .replacement:
                 guard isRiding, provider?.commitPreparedRoute(route.handle, option: route.options[0].id) == true else {
                     routeOperation = .failed(.replacement, "The new route couldn't be used.")
@@ -1221,10 +1241,6 @@ final class AppModel {
             if mode == .simulation { return restartSimulation(next) }
             var pending = Self.pending(for: next)
             pending.inboxItem = inboxItem
-            if let inboxItem, !inbox.setStatus(inboxItem, .accepted) {
-                routeOperation = .failed(.replacement, "Couldn't save the destination's status, so no route was requested.")
-                return
-            }
             requestRoute(.replacement, context: next, pending: pending)
         case .failure(.alreadyHasStop):
             routeOperation = .failed(.replacement, "This ride already has a stop. Skip it first.")
@@ -1245,10 +1261,6 @@ final class AppModel {
         }
         var pending = Self.pending(for: context)
         pending.inboxItem = itemID
-        guard inbox.setStatus(itemID, .accepted) else {
-            routeOperation = .failed(.replacement, "Couldn't save the destination's status, so no route was requested.")
-            return
-        }
         requestRoute(.replacement, context: context, pending: pending)
     }
 
@@ -1266,18 +1278,19 @@ final class AppModel {
             // nothing spoken for it. A reroute still running for leg one is retired
             // here so its gate ticket can't hold up Continue.
             retireOperation()
+            self.ride = next
+            stage = .atStop(Self.pending(for: next))
+            liveActivity.end()
             fixture?.stop()
             fixture = nil
             provider?.stop()
             coordinator.endSession()
             voice.reset()
-            self.ride = next
             history.breakSegment()
             history.checkpoint(now: clock.wallNow)
             tracks.pause()
             recovery.commit(next, startedAt: rideStartedAt ?? clock.wallNow, now: clock.wallNow)
             guidance = nil
-            stage = .atStop(Self.pending(for: next))
         case .completed:
             arrivalFinalized = true
             // Arrived: any recalculation still running is obsolete and must not commit afterwards.

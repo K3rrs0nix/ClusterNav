@@ -116,14 +116,17 @@ struct ReviewRegressionTests {
         let health = RideHealthEvaluator.evaluate(RideHealthInput(
             phase: .navigating, position: .measured(age: .seconds(1), accuracy: 5), navigationState: .active,
             intent: .clear(.noSession), route: .ok, link: .ready, delivery: .guidanceSubmitted, voice: .ok))
+        let session = SessionID()
         func snap(_ m: Int) -> NavigationSnapshot {
-            NavigationSnapshot(session: SessionID(), generation: RouteGeneration(0), observedAt: timers.clock.now, state: .active,
+            NavigationSnapshot(session: session, generation: RouteGeneration(0), observedAt: timers.clock.now, state: .active,
                                step: GuidanceStep(maneuver: .turnLeft, distanceMetres: m), remainingMetres: 900,
                                remainingSeconds: 90)
         }
         activity.update(snap(300), health: health, linkReady: true, staleDate: nil)
         timers.advance(by: .seconds(1))
         activity.update(snap(250), health: health, linkReady: true, staleDate: nil)
+        await activity.settle()
+        #expect(sink.calls.last == .update(headline: "300 m", staleDate: nil), "a distance tick within the same turn is held")
         timers.advance(by: .seconds(10))
         await activity.settle()
         #expect(sink.calls.contains(.update(headline: "250 m", staleDate: nil)), "the held change still arrives")
@@ -537,8 +540,14 @@ struct SecondReviewRegressionTests {
     }
 
     func snap(_ m: Int, _ clock: ManualClock) -> NavigationSnapshot {
-        NavigationSnapshot(session: SessionID(), generation: RouteGeneration(0), observedAt: clock.now, state: .active,
-                           step: GuidanceStep(maneuver: .turnLeft, distanceMetres: m), remainingMetres: 900,
+        snap(m, clock, sequence: 1, road: nil)
+    }
+
+    private let activitySession = SessionID()
+
+    private func snap(_ m: Int, _ clock: ManualClock, sequence: Int, road: String?) -> NavigationSnapshot {
+        NavigationSnapshot(session: activitySession, generation: RouteGeneration(0), observedAt: clock.now, state: .active,
+                           step: GuidanceStep(maneuver: .turnLeft, distanceMetres: m, roadText: road, sequence: sequence), remainingMetres: 900,
                            remainingSeconds: 90)
     }
 
@@ -578,6 +587,26 @@ struct SecondReviewRegressionTests {
         await activity.settle()
         #expect(!sink.calls.contains { if case .update("250 m", _) = $0 { true } else { false } },
                 "the obsolete held change is never submitted")
+    }
+
+    @Test func nextManeuverBypassesEnergyThrottleEvenWhenTheSymbolIsTheSame() async {
+        let timers = ManualRideTimers(clock: ManualClock())
+        let clock = timers.clock
+        let sink = FakeActivitySink()
+        let activity = RideLiveActivity(enabled: true, sink: sink, timers: timers, now: { clock.wallNow })
+        activity.minimumInterval = 10
+        activity.start(destination: "Office")
+        activity.update(snap(20, clock, sequence: 3, road: "A"), health: healthy(), linkReady: true, staleDate: clock.wallNow + 5)
+        timers.advance(by: .seconds(1))
+        activity.update(snap(10, clock, sequence: 3, road: "A"), health: healthy(), linkReady: true, staleDate: clock.wallNow + 5)
+        activity.update(snap(300, clock, sequence: 4, road: "B"), health: healthy(), linkReady: true, staleDate: clock.wallNow + 5)
+        await activity.settle()
+        #expect(sink.updatedStates.map(\.detail) == ["A", "B"], "line B arrived immediately, before advancing the clock")
+        timers.advance(by: .seconds(1))
+        activity.update(snap(280, clock, sequence: 4, road: "B"), health: healthy(), linkReady: true, staleDate: clock.wallNow + 5)
+        timers.advance(by: .seconds(2))
+        await activity.settle()
+        #expect(sink.updatedStates.map(\.detail) == ["A", "B", "B"], "renewal can't resend the previous turn")
     }
 
     @Test func slowSinkStillEndsLast() async {
@@ -831,6 +860,7 @@ struct VoiceCutoffTests {
             clock.advance(by: .seconds(1))
             voice.handle(snap(290 - 10 * t), eligible: true)
         }
+        #expect(speech.texts.count == 1 && speech.texts.first?.contains("Jan Marg") == true)
         #expect(speech.stops == 0, "a 6-7 s instruction isn't cut at 5 s")
     }
 

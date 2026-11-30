@@ -186,6 +186,22 @@ struct RouteTransactionTests {
         #expect(h.model.intent == .clear(.stale))
     }
 
+    @Test func staleMeasurementClearsTheLockScreenDirection() async throws {
+        let sink = FakeActivitySink()
+        let h = RideHarness(activities: sink)
+        h.startRide()
+        let measuredAt = h.clock.wallNow
+        h.emit()
+        await h.model.liveActivity.settle()
+        #expect(sink.updatedStates.last?.symbol == TurnCard.symbol(for: .turnLeft))
+        #expect(sink.staleDates.last == measuredAt.addingTimeInterval(5))
+        h.timers.advance(by: .seconds(5))
+        await h.model.liveActivity.settle()
+        let warning = try #require(sink.updatedStates.last)
+        #expect(warning.warning && warning.symbol == "exclamationmark.triangle")
+        #expect(sink.staleDates.last == measuredAt.addingTimeInterval(5))
+    }
+
     @Test func idleAppSchedulesNoWakes() {
         #expect(h.timers.pending == 0, "nothing to do means no periodic wake")
         h.model.setSimulationMode(true)
@@ -255,6 +271,65 @@ struct StopFlowTests {
         h.startRide(stop: h.fuel)
         h.model.addStop(RideDestination(coordinate: h.office, label: "ATM", provenance: .manual))
         #expect(h.model.routeOperation == .failed(.replacement, "This ride already has a stop. Skip it first."))
+    }
+
+    @Test func debouncedContinueStaysAtTheStopAndKeepsTheSameRide() {
+        h.startRide(stop: h.fuel)
+        let ride = h.model.ride?.id
+        h.emit(.arrived)
+        h.model.continueToFinal()
+        guard case .atStop = h.model.stage else { Issue.record("expected the stop"); return }
+        #expect(h.model.routeOperation == .failed(.nextLeg, AppModel.message(for: .tooSoon)))
+        #expect(h.spy.requests.count == 1 && h.model.ride?.id == ride)
+        h.wait()
+        h.model.continueToFinal()
+        h.spy.pendingRoute?(.success(h.spy.options))
+        h.model.startNavigation()
+        #expect(h.model.isRiding && h.model.ride?.id == ride && h.model.ride?.phase == .toFinal)
+    }
+
+    @Test func stopArrivalEndsTheLiveActivityEvenIfTheProviderPublishesStopped() async {
+        let sink = FakeActivitySink()
+        let h = RideHarness(activities: sink)
+        h.startRide(stop: h.fuel)
+        h.emit()
+        h.spy.onStop = { [weak h] in
+            guard let h else { return }
+            h.spy.onSnapshot?(NavigationSnapshot(session: h.session, generation: RouteGeneration(0),
+                                                 observedAt: h.clock.now, state: .stopped))
+        }
+        h.emit(.arrived)
+        await h.model.liveActivity.settle()
+        #expect(sink.calls.last == .end)
+        #expect(!sink.updatedStates.contains { $0.headline == "Paused" })
+    }
+
+    enum BusyChange: CaseIterable, Sendable { case skip, add, replace }
+
+    @Test(arguments: BusyChange.allCases)
+    func replacementWhileOffRouteCalculationIsHeldFailsVisiblyWithoutAcceptingTheInbox(_ action: BusyChange) throws {
+        let h = RideHarness()
+        h.startRide(stop: action == .skip ? h.fuel : nil)
+        h.model.handleIncoming("geo:13.01,77.58")
+        let item = try #require(h.model.inbox.items.first)
+        let coordinate = try #require(item.coordinate)
+        h.wait()
+        h.spy.onRerouteNeeded?()
+        #expect(h.model.routeOperation == .preparing(.offRoute))
+        switch action {
+        case .skip: h.model.skipStop()
+        case .add: h.model.addStop(RideDestination(coordinate: coordinate, label: "Stop", provenance: .shared), inboxItem: item.id)
+        case .replace: h.model.replaceDestination(with: item.id)
+        }
+        guard case .failed(.replacement, let message) = h.model.routeOperation else {
+            Issue.record("expected a visible replacement failure")
+            return
+        }
+        #expect(message.contains("route calculation is in progress"))
+        #expect(h.spy.requests.map(\.reason) == [.initial, .offRoute])
+        #expect(h.model.inbox.item(item.id)?.status == .pending)
+        h.spy.pendingReroute?(.success(()))
+        #expect(h.model.routeOperation == .failed(.replacement, message), "the reroute answer doesn't erase the refusal")
     }
 }
 

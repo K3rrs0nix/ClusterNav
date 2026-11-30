@@ -61,14 +61,21 @@ final class ActivityKitSink: ActivitySink {
 ///   `renewalInterval` (inside the five-second evidence lifetime), even when the
 ///   text is unchanged or a text change is still being held back;
 /// - text: changes are throttled to `minimumInterval` (longer in energy saving);
-///   warnings and symbol changes go out at once. A held change that becomes equal
+///   warnings, symbol changes and new maneuvers go out at once. A held change that becomes equal
 ///   to what is shown again is dropped.
 @MainActor
 final class RideLiveActivity {
     private typealias State = RideActivityAttributes.ContentState
 
+    private struct StepIdentity: Equatable {
+        let session: SessionID
+        let generation: RouteGeneration
+        let sequence: Int?
+    }
+
     private var activityID: String?
     private var shownState: State?
+    private var stepIdentity: StepIdentity?
     private var shownStaleDate: Date?
     private var lastSubmit = Date.distantPast
     private var lastTextChange = Date.distantPast
@@ -108,14 +115,21 @@ final class RideLiveActivity {
     func update(_ snapshot: NavigationSnapshot, health: RideHealth, linkReady: Bool, staleDate: Date?) {
         guard activityID != nil, let shown = shownState else { return }
         let state = Self.state(for: snapshot, health: health, linkReady: linkReady)
+        let step = snapshot.state == .active ? snapshot.step.map {
+            StepIdentity(session: snapshot.session, generation: snapshot.generation, sequence: $0.sequence)
+        } : nil
+        let newManeuver = step != stepIdentity
+        stepIdentity = step
         let time = now()
         if let staleDate, latestStaleDate.map({ staleDate > $0 }) ?? true { latestStaleDate = staleDate }
         if staleDate == nil { latestStaleDate = nil }
-        if state == shown {
-            pendingText = nil
-        } else if state.symbol != shown.symbol || state.warning != shown.warning {
+        if newManeuver || state.symbol != shown.symbol || state.warning != shown.warning {
+            flush?.cancel()
+            flush = nil
             pendingText = nil
             return submit(state, at: time)
+        } else if state == shown {
+            pendingText = nil
         } else {
             pendingText = state
         }
@@ -129,6 +143,7 @@ final class RideLiveActivity {
         guard let id = activityID else { return }
         activityID = nil
         shownState = nil
+        stepIdentity = nil
         shownStaleDate = nil
         latestStaleDate = nil
         enqueue { [sink] in await sink.end(id) }

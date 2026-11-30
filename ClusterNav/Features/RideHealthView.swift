@@ -88,14 +88,16 @@ struct RouteOperationRow: View {
                 Button("Cancel") { model.cancelRouteOperation() }
                     .accessibilityIdentifier("cancelRerouteButton")
             }
-        case .failed(_, let message):
+        case .failed(let reason, let message):
             VStack(alignment: .leading, spacing: 8) {
                 Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                     .accessibilityIdentifier("rerouteError")
                 Text("The current route is kept.").font(.footnote).foregroundStyle(.secondary)
                 HStack {
-                    Button("Retry") { model.requestReroute(.manual) }.buttonStyle(.bordered)
-                        .accessibilityIdentifier("retryRerouteButton")
+                    if reason != .replacement {
+                        Button("Retry") { model.requestReroute(.manual) }.buttonStyle(.bordered)
+                            .accessibilityIdentifier("retryRerouteButton")
+                    }
                     Button("Dismiss") { model.dismissRouteError() }
                 }
             }
