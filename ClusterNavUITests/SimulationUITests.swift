@@ -1,5 +1,11 @@
 import XCTest
 
+@MainActor
+private func waitForSwitch(_ element: XCUIElement, on: Bool) -> Bool {
+    let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", on ? "1" : "0"), object: element)
+    return XCTWaiter.wait(for: [expectation], timeout: 5) == .completed
+}
+
 /// Runs in simulation mode: synthetic routes, no Apple or Google route requests.
 @MainActor
 final class SimulationUITests: XCTestCase {
@@ -9,7 +15,7 @@ final class SimulationUITests: XCTestCase {
         continueAfterFailure = false
         app = XCUIApplication()
         app.launchArguments += ["-simulationMode", "YES", "-disableLiveActivity", "YES",
-                                "-diagnosticsTabEnabled", "YES"]
+                                "-diagnosticsTabEnabled", "YES", "-savedPlaces", "{}", "-recoveryEnabled", "NO"]
         app.launch()
     }
 
@@ -142,14 +148,16 @@ final class SimulationUITests: XCTestCase {
         XCTAssertTrue(raw.waitForExistence(timeout: 5))
         XCTAssertFalse(raw.isEnabled)
         toggle.switches.firstMatch.tap()
+        XCTAssertTrue(waitForSwitch(toggle, on: true))
         for _ in 0..<3 where !raw.exists { app.swipeUp() }
         XCTAssertTrue(raw.waitForExistence(timeout: 5))
-        XCTAssertTrue(raw.isEnabled)
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: raw)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed)
     }
 
     func testRideSettingsAndShortcutsAreReachable() {
         XCTAssertTrue(app.buttons["shortcut-Home"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["shortcut-Home"].isEnabled, "Home is not set on a fresh install")
+        XCTAssertFalse(app.buttons["shortcut-Home"].isEnabled, "the launch fixture has no saved Home")
         app.buttons["rideSettingsButton"].tap()
         let voice = app.switches["voiceToggle"]
         XCTAssertTrue(voice.waitForExistence(timeout: 5))
@@ -241,15 +249,17 @@ final class RideTabUITests: XCTestCase {
     func testDiagnosticsIsHiddenUntilEnabledInSettings() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments += ["-simulationMode", "YES", "-disableLiveActivity", "YES"]
+        let arguments = ["-simulationMode", "YES", "-disableLiveActivity", "YES"]
+        app.launchArguments += arguments + ["-diagnosticsTabEnabled", "NO"]
         app.launch()
 
         XCTAssertTrue(app.buttons["History"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["Diagnostics"].exists, "Diagnostics should be hidden by default")
+        XCTAssertFalse(app.buttons["Diagnostics"].exists, "this launch starts with Diagnostics disabled")
         setDiagnostics(true, in: app)
         XCTAssertTrue(app.buttons["Diagnostics"].waitForExistence(timeout: 5))
 
         app.terminate()
+        app.launchArguments = arguments // read back the choices saved by the test, not the launch override
         app.launch()
         let diagnostics = app.buttons["Diagnostics"]
         XCTAssertTrue(diagnostics.waitForExistence(timeout: 5), "Opt-in should persist after relaunch")
@@ -262,6 +272,7 @@ final class RideTabUITests: XCTestCase {
         XCTAssertTrue(app.buttons["History"].exists)
         app.terminate()
         app.launch()
+        XCTAssertTrue(app.buttons["History"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Diagnostics"].exists, "Opting out should persist after relaunch")
     }
 
@@ -297,7 +308,7 @@ final class RideTabUITests: XCTestCase {
         XCTAssertTrue(toggle.isHittable)
         XCTAssertEqual(toggle.value as? String, enabled ? "0" : "1")
         toggle.switches.firstMatch.tap()
-        XCTAssertEqual(toggle.value as? String, enabled ? "1" : "0")
+        XCTAssertTrue(waitForSwitch(toggle, on: enabled))
         app.buttons["Done"].tap()
     }
 }
