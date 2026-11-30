@@ -44,6 +44,8 @@ public struct AdmittedFix: Sendable, Equatable {
 public struct LocationAdmission: Sendable {
     public static let maxAge: Duration = .seconds(5)
     public static let futureTolerance: TimeInterval = 1
+    // Paired readings aren't atomic. Don't mistake small sampling differences for a clock correction.
+    private static let receiptSkewTolerance: TimeInterval = 0.05
 
     public enum Rejection: Error, Sendable, Equatable {
         case invalidAccuracy
@@ -52,7 +54,8 @@ public struct LocationAdmission: Sendable {
         case notNewer
     }
 
-    private(set) var lastAccepted: Date?
+    private var lastAccepted: (timestamp: Date, measuredAt: MonotonicInstant,
+                               wall: Date, monotonic: MonotonicInstant)?
 
     public init() {}
 
@@ -62,9 +65,16 @@ public struct LocationAdmission: Sendable {
         let rawAge = receiptWall.timeIntervalSince(sample.timestamp)
         guard rawAge >= -Self.futureTolerance else { return .failure(.fromTheFuture) }
         guard rawAge < Self.maxAge.seconds else { return .failure(.tooOld) }
-        if let lastAccepted, sample.timestamp <= lastAccepted { return .failure(.notNewer) }
-        lastAccepted = sample.timestamp
         let measuredAt = receiptMonotonic + .seconds(-max(rawAge, 0))
+        if let last = lastAccepted {
+            guard sample.timestamp != last.timestamp, measuredAt > last.measuredAt else { return .failure(.notNewer) }
+            if sample.timestamp < last.timestamp {
+                let monotonicElapsed = receiptMonotonic.duration(since: last.monotonic).seconds
+                let wallElapsed = receiptWall.timeIntervalSince(last.wall)
+                guard wallElapsed < monotonicElapsed - Self.receiptSkewTolerance else { return .failure(.notNewer) }
+            }
+        }
+        lastAccepted = (sample.timestamp, measuredAt, receiptWall, receiptMonotonic)
         return .success(AdmittedFix(sample: sample, measuredAt: measuredAt, expiresAt: measuredAt + Self.maxAge))
     }
 

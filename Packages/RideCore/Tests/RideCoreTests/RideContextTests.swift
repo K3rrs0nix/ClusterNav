@@ -92,6 +92,25 @@ struct LocationAdmissionTests {
         #expect(!afterTap.accepts(sample(age: 2), now: now), "measured before the rider asked")
         #expect(afterTap.accepts(sample(age: 0.5), now: now))
     }
+
+    @Test func freshFixesRecoverFromAWallClockRollbackInMonotonicOrder() throws {
+        var admission = LocationAdmission()
+        let before = sample(age: 0.25)
+        _ = try admission.admit(before, receiptWall: receipt, receiptMonotonic: monotonic).get()
+        let corrected = receipt.addingTimeInterval(-600)
+        for second in 1...3 {
+            let now = corrected.addingTimeInterval(Double(second))
+            let mono = monotonic + .seconds(second)
+            let fresh = sample(age: receipt.timeIntervalSince(now) + 0.25)
+            #expect(fresh.timestamp < before.timestamp)
+            let accepted = try admission.admit(fresh, receiptWall: now, receiptMonotonic: mono).get()
+            #expect(accepted.measuredAt == mono + .milliseconds(-250))
+            #expect(accepted.expiresAt == accepted.measuredAt + .seconds(5))
+            #expect(admission.admit(fresh, receiptWall: now + 0.5, receiptMonotonic: mono + .milliseconds(500)) == .failure(.notNewer))
+            let older = sample(age: receipt.timeIntervalSince(now) + 0.5)
+            #expect(admission.admit(older, receiptWall: now + 0.5, receiptMonotonic: mono + .milliseconds(500)) == .failure(.notNewer))
+        }
+    }
 }
 
 @Suite("Connection epochs")
