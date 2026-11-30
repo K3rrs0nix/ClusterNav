@@ -134,4 +134,42 @@ struct BikeLinkLifecycleTests {
         #expect(retry.replaced == nil && current)
         #expect(lifecycle.validatedEpoch == retry.epoch)
     }
+
+    @Test(arguments: [BikeLinkFailure.serviceNotFound, .characteristicNotFound(ClusterGATT.navigation)])
+    func validationFailureKeepsItsReasonAfterTheCancelCallback(_ failure: BikeLinkFailure) {
+        var link = BikeLinkLifecycle()
+        let bike = UUID()
+        link.begin(bike)
+        let result = link.end(bike, reason: .incompatible(failure), retryWith: ReconnectPolicy())
+        #expect(result == .fail(failure))
+        #expect(link.end(bike, reason: .interrupted, retryWith: ReconnectPolicy()) == nil)
+        #expect(link.retryAttempt == 0 && !link.isCurrent(bike))
+    }
+
+    @Test func interruptedDiscoverySchedulesOnlyOneRetryIncludingTheCancelCallback() {
+        var link = BikeLinkLifecycle()
+        let bike = UUID()
+        link.begin(bike)
+        var teardowns = 0
+        func end() -> BikeLinkLifecycle.EndAction? {
+            guard let action = link.end(bike, reason: .interrupted, retryWith: ReconnectPolicy()) else { return nil }
+            teardowns += 1
+            return action
+        }
+        #expect(end() == .retry(attempt: 1, delay: .seconds(3)))
+        #expect(end() == nil)
+        #expect(teardowns == 1 && link.retryAttempt == 1)
+        link.begin(bike)
+        #expect(end() == .retry(attempt: 2, delay: .seconds(6)), "a real second attempt can fail independently")
+    }
+
+    @Test func selectingTheActiveBikeDoesNotInvalidateItsEpoch() {
+        var link = BikeLinkLifecycle()
+        let bike = UUID()
+        let epoch = link.begin(bike).epoch
+        #expect(link.begin(bike).epoch == epoch, "during connect/discovery")
+        let validated = link.validated(bike, epoch: epoch)
+        #expect(validated)
+        #expect(link.begin(bike).epoch == epoch && link.validatedEpoch == epoch, "while ready")
+    }
 }

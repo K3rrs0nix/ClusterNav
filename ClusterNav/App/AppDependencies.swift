@@ -22,6 +22,7 @@ struct AppDependencies {
     var audio: AudioSessionClient
     var liveActivities: Bool
     var activitySink: ActivitySink
+    var startBluetooth = true
 
     static func live() -> AppDependencies {
         AppDependencies(clock: SystemRideClock(), timers: SystemRideTimers(), storage: StorageLocation.standard,

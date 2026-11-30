@@ -66,6 +66,7 @@ final class FakeActivitySink: ActivitySink {
     }
 
     private(set) var calls: [Call] = []
+    private(set) var updatedStates: [RideActivityAttributes.ContentState] = []
     /// Simulates a slow ActivityKit: each update waits this long before recording.
     var updateDelay: Duration = .zero
 
@@ -77,6 +78,7 @@ final class FakeActivitySink: ActivitySink {
     func update(_ id: String, state: RideActivityAttributes.ContentState, staleDate: Date?) async {
         if updateDelay > .zero { try? await Task.sleep(for: updateDelay) }
         calls.append(.update(headline: state.headline, staleDate: staleDate))
+        updatedStates.append(state)
     }
 
     func end(_ id: String) async { calls.append(.end) }
@@ -99,7 +101,8 @@ extension AppDependencies {
     static func test(storage: URL = TestStorage.directory(), calls: FakeCalls = FakeCalls(),
                      speech: FakeSpeech = FakeSpeech(), audio: FakeAudio = FakeAudio()) -> AppDependencies {
         AppDependencies(clock: SystemRideClock(), timers: SystemRideTimers(), storage: storage, calls: calls,
-                        speech: speech, audio: audio, liveActivities: false, activitySink: FakeActivitySink())
+                         speech: speech, audio: audio, liveActivities: false, activitySink: FakeActivitySink(),
+                         startBluetooth: false)
     }
 
     /// Virtual time: nothing happens until the test advances the timers.
@@ -108,6 +111,7 @@ extension AppDependencies {
                         speech: FakeSpeech = FakeSpeech(), audio: FakeAudio = FakeAudio(),
                         activities: FakeActivitySink? = nil) -> AppDependencies {
         AppDependencies(clock: timers.clock, timers: timers, storage: storage, calls: calls, speech: speech, audio: audio,
-                        liveActivities: activities != nil, activitySink: activities ?? FakeActivitySink())
+                         liveActivities: activities != nil, activitySink: activities ?? FakeActivitySink(),
+                         startBluetooth: false)
     }
 }

@@ -18,7 +18,7 @@ public enum ClusterWriteEvent: Sendable, Equatable {
     case clearAcknowledged
     /// A clear frame was handed to the stack without acknowledgement.
     case clearHandedOff
-    /// Too many consecutive failures; the link owner should reconnect.
+    /// Too many consecutive navigation failures; the link owner should reconnect.
     case unhealthy(consecutiveFailures: Int)
 }
 
@@ -115,11 +115,11 @@ public final class ClusterWritePump {
         guard !stalled, let current = inFlight, current.channel == channel else { return }
         inFlight = nil
         if success {
-            consecutiveFailures = 0
+            if channel == .navigation { consecutiveFailures = 0 }
             if current.isClear, !pendingClear { onEvent?(.clearAcknowledged) }
         } else {
             retryIfClear(current.isClear)
-            recordFailure(.failed(channel))
+            recordFailure(.failed(channel), on: channel)
         }
         pump()
         onProgress?()
@@ -149,7 +149,7 @@ public final class ClusterWritePump {
         inFlight = nil
         stalled = true
         retryIfClear(current.isClear)
-        recordFailure(.timedOut(current.channel))
+        recordFailure(.timedOut(current.channel), on: current.channel)
     }
 
     /// Link lost: drop all queued and in-flight work. Late completions are ignored.
@@ -167,7 +167,8 @@ public final class ClusterWritePump {
         if isClear, pendingNavigation == nil { pendingClear = true }
     }
 
-    private func recordFailure(_ event: ClusterWriteEvent) {
+    private func recordFailure(_ event: ClusterWriteEvent, on channel: ClusterChannel) {
+        guard channel == .navigation else { onEvent?(event); return }
         consecutiveFailures += 1
         onEvent?(event)
         if consecutiveFailures == unhealthyThreshold {

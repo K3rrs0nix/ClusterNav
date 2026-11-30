@@ -18,17 +18,23 @@ final class RideHarness {
     let office = Coordinate(latitude: 12.9716, longitude: 77.5946)!
     let fuel = Favourite(label: "Fuel", coordinate: Coordinate(latitude: 12.95, longitude: 77.60)!)
 
-    init(storage: URL = TestStorage.directory(), defaults: UserDefaults? = nil) {
+    init(storage: URL = TestStorage.directory(), defaults: UserDefaults? = nil, activities: FakeActivitySink? = nil) {
         self.storage = storage
         self.defaults = defaults ?? UserDefaults(suiteName: "RideHarness-\(UUID())")!
         model = AppModel(configuration: AppConfiguration(navigationProvider: .apple, googleAPIKey: nil,
                                                          liveNavigationAuthorized: false, provenStatusProfile: nil),
                          defaults: self.defaults, provider: spy,
-                         dependencies: .virtual(timers, storage: storage, calls: calls, speech: speech, audio: audio))
+                         dependencies: .virtual(timers, storage: storage, calls: calls, speech: speech, audio: audio,
+                                                activities: activities))
         model.locationAuthorization = { .authorizedWhenInUse }
     }
 
     var clock: ManualClock { timers.clock }
+
+    func attachBike(_ transport: RecordingTransport) -> ClusterWritePump {
+        model.bike.installValidatedLink(transport, info: .init(navigationWriteMode: .withResponse,
+                                                              statusWriteMode: nil, maximumWriteLength: 244))
+    }
 
     /// Past the route gate's two-second debounce.
     func wait(_ seconds: Int = 3) { timers.advance(by: .seconds(seconds)) }
@@ -83,6 +89,38 @@ struct RouteTransactionTests {
         h.wait()
         h.model.recalculatePreview()
         #expect(h.spy.routeRequests == 2 && h.spy.discarded.count == 1)
+    }
+
+    @Test func startWithoutACurrentFixKeepsTheRouteInPreview() {
+        h.spy.startCheck = .noCurrentFix
+        h.startRide()
+        guard case .preview = h.model.stage else { Issue.record("expected preview"); return }
+        #expect(h.model.startStatus == .blocked("No current GPS fix. Move to open sky and tap Start again."))
+        #expect(h.spy.committed.isEmpty && h.spy.started == 0)
+        h.spy.startCheck = .ready
+        h.model.startNavigation()
+        #expect(h.model.isRiding && h.spy.started == 1 && h.spy.requests.count == 1)
+    }
+
+    @Test func bluetoothLifecycleNeverRequestsRoutesInPreviewOrNavigation() {
+        h.model.propose(h.office)
+        h.model.confirmDestination(label: "Office", saveAsFavourite: false)
+        h.spy.pendingRoute?(.success(h.spy.options))
+        func cycleLink() {
+            let transport = RecordingTransport()
+            let pump = h.attachBike(transport)
+            #expect(h.model.bike.state.isReady)
+            pump.didCompleteWrite(on: .navigation, success: true)
+            h.model.bike.disconnect()
+            while pump.hasWriteInFlight { pump.didCompleteWrite(on: .navigation, success: true) }
+            #expect(h.model.bike.state == .idle && transport.writes.last == TbtFrame.stop())
+        }
+        cycleLink()
+        #expect(h.spy.requests.count == 1)
+        h.model.startNavigation()
+        h.emit()
+        cycleLink()
+        #expect(h.spy.requests.map(\.reason) == [.initial] && h.model.isRiding)
     }
 
     @Test func previewExpiresAfterTwoMinutes() {

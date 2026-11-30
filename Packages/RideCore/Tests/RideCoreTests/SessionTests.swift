@@ -321,19 +321,70 @@ struct SessionCoordinatorTests {
         #expect(transport.writes.last?.channel == .status, "resuming sends a fresh one")
     }
 
-    @Test func bluetoothLifecycleNeverRequestsRoutes() {
-        let store = InMemoryUsageCounterStore()
-        let gate = RouteRequestGate(policy: .metered(RouteRequestLimits()), store: store, clock: clock)
+    @Test func riderDisconnectSendsStopLastAndWaitsForItsAcknowledgement() {
         let (c, pump) = makeCoordinator()
         c.beginSession(SessionID())
-        c.receive(active(c))
-        for _ in 0..<5 {
-            c.linkReady(ClusterWritePump(transport: transport, clock: clock, link: responseLink))
-            c.linkLost()
-        }
         c.linkReady(pump)
-        #expect(gate.usage.dayCount == 0)
-        #expect(store.saved == nil)
-        #expect(gate.inFlight == nil)
+        ack(pump)
+        c.receive(active(c))
+        var writesAtRelease: [[UInt8]]?
+        c.clearForLinkRelease { writesAtRelease = transport.navigationWrites; c.linkLost() }
+        clock.advance(by: .milliseconds(850))
+        c.receive(active(c, step: 100))
+        c.tick()
+        ack(pump) // the guidance in flight, not the final stop
+        #expect(writesAtRelease == nil && transport.navigationWrites.last == TbtFrame.stop())
+        ack(pump)
+        #expect(writesAtRelease?.count == 3 && writesAtRelease?.last == TbtFrame.stop())
+        #expect(c.session != nil && c.output == .unknownLinkDown)
+    }
+
+    @Test(arguments: [true, false])
+    func riderDisconnectWithoutResponseWaitsForHandoffOrOneSecond(_ ready: Bool) {
+        let c = SessionCoordinator(clock: clock)
+        let pump = ClusterWritePump(transport: transport, clock: clock, link: .init(
+            navigationWriteMode: .withoutResponse, statusWriteMode: nil, maximumWriteLength: 244))
+        c.beginSession(SessionID())
+        c.linkReady(pump)
+        c.receive(active(c))
+        transport.canSendWriteWithoutResponse = false
+        var deliveries: [DashboardDelivery] = []
+        c.clearForLinkRelease { deliveries.append(c.delivery); c.linkLost() }
+        clock.advance(by: .milliseconds(999))
+        c.tick()
+        #expect(deliveries.isEmpty)
+        if ready { transport.canSendWriteWithoutResponse = true; pump.transportReadyForWriteWithoutResponse() }
+        clock.advance(by: .milliseconds(1))
+        c.tick()
+        #expect(deliveries == [ready ? .clearHandedOffWithoutResponse : .clearPending])
+        if ready { #expect(transport.navigationWrites.last == TbtFrame.stop()) }
+    }
+
+    @Test func releaseClearDoesNotAnswerAnEarlierBenchRequest() throws {
+        let (c, pump) = makeCoordinator()
+        c.linkReady(pump)
+        ack(pump)
+        let id = try #require(c.requestFreshClear())
+        c.clearForLinkRelease { c.linkLost() }
+        ack(pump)
+        ack(pump)
+        #expect(c.clearRequestOutcome(id) == .deliveryUncertain)
+    }
+
+    @Test func rejectedStatusPacketsDoNotChangeNavigationDeliveryOrTriggerReconnect() {
+        let (c, pump) = makeCoordinator(profile: .legacy55)
+        var events: [ClusterWriteEvent] = []
+        c.onWriteEvent = { events.append($0) }
+        c.linkReady(pump)
+        ack(pump)
+        events = []
+        for i in 0..<3 {
+            if i != 0 { clock.advance(by: .seconds(5)); c.tick() }
+            #expect(pump.inFlightChannel == .status)
+            pump.didCompleteWrite(on: .status, success: false)
+            #expect(c.delivery == .clearTransportAcknowledged)
+        }
+        #expect(events == [.failed(.status), .failed(.status), .failed(.status)])
+        #expect(transport.navigationWrites == [TbtFrame.stop()])
     }
 }

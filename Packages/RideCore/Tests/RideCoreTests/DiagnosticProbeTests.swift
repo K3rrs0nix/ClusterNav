@@ -54,6 +54,24 @@ struct DiagnosticProbeTests {
         #expect(transport.navigationWrites.last == TbtFrame.stop())
     }
 
+    @Test func clearButtonSendsAFreshStopAfterTheProbeExpires() {
+        let clock = ManualClock()
+        let transport = FakeTransport()
+        let c = SessionCoordinator(clock: clock)
+        let pump = ClusterWritePump(transport: transport, clock: clock, link: responseLink)
+        c.linkReady(pump)
+        pump.didCompleteWrite(on: .navigation, success: true)
+        #expect(c.showDiagnosticFrame(frame(icon: ClusterIcon.turnRight, step: 300)))
+        pump.didCompleteWrite(on: .navigation, success: true)
+        clock.advance(by: .seconds(6))
+        c.tick()
+        pump.didCompleteWrite(on: .navigation, success: true)
+        #expect(!c.isShowingDiagnosticFrame && transport.navigationWrites.last == TbtFrame.stop())
+        let count = transport.navigationWrites.count
+        c.clearDiagnosticFrame()
+        #expect(transport.navigationWrites.count == count + 1 && transport.navigationWrites.last == TbtFrame.stop())
+    }
+
     @Test func manualClearEndsProbe() throws {
         let c = ready()
         c.showDiagnosticFrame(try roundabout(nibble: 2))

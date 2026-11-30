@@ -60,7 +60,8 @@ final class BikeConnection: NSObject {
     @ObservationIgnored private var transport: CoreBluetoothClusterTransport?
     @ObservationIgnored private var pump: ClusterWritePump?
     @ObservationIgnored private var wantConnection = false
-    @ObservationIgnored private var attempt = 0
+    @ObservationIgnored private var releasingLink = false
+    @ObservationIgnored private var bikeAfterRelease: CBPeripheral?
     @ObservationIgnored private var scanTimeout: Task<Void, Never>?
     @ObservationIgnored private var retryTask: Task<Void, Never>?
     @ObservationIgnored private var discoveryTimeout: Task<Void, Never>?
@@ -78,7 +79,7 @@ final class BikeConnection: NSObject {
     /// Button channel (read-only on Pulsar clusters); discovered up front for the console.
     private let controlUUID = CBUUID(string: "0A10676E-6972-6565-6E69-676E4543544F")
 
-    init(coordinator: SessionCoordinator, clock: RideClock, defaults: UserDefaults = .standard) {
+    init(coordinator: SessionCoordinator, clock: RideClock, defaults: UserDefaults = .standard, startRadio: Bool = true) {
         self.coordinator = coordinator
         self.clock = clock
         self.defaults = defaults
@@ -88,7 +89,7 @@ final class BikeConnection: NSObject {
         #if os(iOS)
         options[CBCentralManagerOptionRestoreIdentifierKey] = Self.restoreIdentifier
         #endif
-        central = CBCentralManager(delegate: self, queue: .main, options: options)
+        if startRadio { central = CBCentralManager(delegate: self, queue: .main, options: options) }
         coordinator.onWriteEvent = { [weak self] event in
             switch event {
             case .unhealthy, .timedOut:
@@ -106,7 +107,7 @@ final class BikeConnection: NSObject {
     /// Foreground-only bounded scan. The custom service may not be advertised, so
     /// the scan is unfiltered; nothing connects until the rider picks a bike.
     func scan() {
-        guard central.state == .poweredOn else { return }
+        guard let central, central.state == .poweredOn else { return }
         discovered = central.retrieveConnectedPeripherals(withServices: [serviceUUID])
             .map { DiscoveredBike(id: $0.identifier, name: $0.name ?? "Connected device", rssi: 0) }
         central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
@@ -121,7 +122,7 @@ final class BikeConnection: NSObject {
 
     func stopScan() {
         scanTimeout?.cancel()
-        if central.isScanning { central.stopScan() }
+        if central?.isScanning == true { central.stopScan() }
         if state == .scanning { state = .idle }
     }
 
@@ -133,19 +134,19 @@ final class BikeConnection: NSObject {
     }
 
     func connectRemembered() {
-        guard let id = rememberedBikeID, central.state == .poweredOn,
+        guard let id = rememberedBikeID, releasingLink || !lifecycle.isCurrent(id), let central, central.state == .poweredOn,
               let target = central.retrievePeripherals(withIdentifiers: [id]).first else { return }
-        wantConnection = true
-        attempt = 0
-        connect(target)
+        lifecycle.resetRetryBudget()
+        if releasingLink || (peripheral.map { lifecycle.isCurrent($0.identifier) } ?? false) {
+            releaseLink(thenConnect: target)
+        } else {
+            wantConnection = true
+            connect(target)
+        }
     }
 
     func disconnect() {
-        wantConnection = false
-        retryTask?.cancel()
-        if let peripheral { central.cancelPeripheralConnection(peripheral) }
-        tearDownLink()
-        state = .idle
+        releaseLink(thenConnect: nil)
     }
 
     var linkEpoch: Int { lifecycle.epoch }
@@ -157,7 +158,32 @@ final class BikeConnection: NSObject {
         defaults.removeObject(forKey: Self.rememberedKey)
     }
 
-    // MARK: Link lifecycle
+    /// Keep the old link alive just long enough for its final stop write. A
+    /// second user action supersedes the queued destination without restarting the drain.
+    private func releaseLink(thenConnect target: CBPeripheral?) {
+        wantConnection = target != nil
+        bikeAfterRelease = target
+        retryTask?.cancel()
+        guard !releasingLink else { return }
+        guard state.isReady, pump != nil, central == nil || peripheral?.state == .connected else { return finishLinkRelease() }
+        releasingLink = true
+        coordinator.clearForLinkRelease { [weak self] in self?.finishLinkRelease() }
+    }
+
+    private func finishLinkRelease(cancelPeripheral: Bool = true) {
+        releasingLink = false
+        let next = bikeAfterRelease
+        bikeAfterRelease = nil
+        if let old = peripheral, lifecycle.isCurrent(old.identifier) {
+            tearDownLink()
+            old.delegate = nil
+            if cancelPeripheral { central.cancelPeripheralConnection(old) }
+        } else if pump != nil {
+            tearDownLink()
+        }
+        if let next, central?.state == .poweredOn { connect(next) }
+        else { state = .idle }
+    }
 
     // MARK: Bluetooth console (parked bike only; the console enforces when)
 
@@ -175,7 +201,7 @@ final class BikeConnection: NSObject {
     }
 
     func exploreGatt() {
-        guard state.isReady, let peripheral else { return }
+        guard !releasingLink, state.isReady, let peripheral else { return }
         exploring = true
         peripheral.discoverServices(nil)
     }
@@ -184,6 +210,7 @@ final class BikeConnection: NSObject {
     /// the session (so they are held and cleared like test frames), and the status
     /// channel only while the app is not sending its own status packets.
     func rawWrite(_ bytes: [UInt8], to uuid: String, withResponse: Bool) -> String? {
+        guard !releasingLink else { return "The bike is disconnecting." }
         guard state.isReady, let peripheral else { return "Bike not connected." }
         guard !Self.isBlocked(uuid) else { return "Blocked: firmware-update service." }
         guard uuid.uppercased() != ClusterGATT.navigation else { return "Use the navigation frame sender for this channel." }
@@ -222,13 +249,14 @@ final class BikeConnection: NSObject {
         let epoch = lifecycle.epoch
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(3))
-            guard let self, self.lifecycle.owns(target, epoch: epoch), self.router.isPending(id) else { return }
+            guard let self, !self.releasingLink, self.lifecycle.owns(target, epoch: epoch), self.router.isPending(id) else { return }
             self.onConsoleEvent?(.wrote(characteristic: "-", error: "No answer from the bike in 3 s; reconnecting."))
             self.dropLinkForReconnect()
         }
     }
 
     func rawRead(_ uuid: String) -> String? {
+        guard !releasingLink else { return "The bike is disconnecting." }
         guard state.isReady, let peripheral else { return "Bike not connected." }
         guard let characteristic = characteristic(uuid) else { return "Channel not found. Explore services first." }
         guard characteristic.properties.contains(.read) else { return "This channel can't be read." }
@@ -256,25 +284,27 @@ final class BikeConnection: NSObject {
     }
 
     private func connect(_ target: CBPeripheral) {
-        let (epoch, replaced) = lifecycle.begin(target.identifier)
-        if let replaced, let old = peripheral, old.identifier == replaced {
-            // Switching bikes: the old link is cancelled and torn down before the new one starts.
-            old.delegate = nil
-            central.cancelPeripheralConnection(old)
-            tearDownLink(retire: false)
-        }
+        guard !lifecycle.isCurrent(target.identifier) else { return }
+        let (epoch, _) = lifecycle.begin(target.identifier)
         peripheral = target
         target.delegate = self
-        state = attempt == 0 ? .connecting : .reconnecting(attempt: attempt)
-        central.connect(target, options: nil)
         retryTask?.cancel()
+        if target.state == .connected { return discoverLink(target) }
+        state = lifecycle.retryAttempt == 0 ? .connecting : .reconnecting(attempt: lifecycle.retryAttempt)
+        central.connect(target, options: nil)
         retryTask = Task { [weak self] in
             try? await Task.sleep(for: Self.connectTimeout)
             guard !Task.isCancelled, let self, self.lifecycle.owns(target.identifier, epoch: epoch),
                   target.state != .connected else { return }
-            self.central.cancelPeripheralConnection(target)
-            self.scheduleRetry(after: .connectTimeout)
+            self.endFailedLink(.interrupted, cancelPeripheral: true)
         }
+    }
+
+    private func discoverLink(_ target: CBPeripheral) {
+        retryTask?.cancel()
+        state = .discovering
+        startDiscoveryTimeout(for: target)
+        target.discoverServices([serviceUUID])
     }
 
     private func startDiscoveryTimeout(for target: CBPeripheral) {
@@ -284,37 +314,38 @@ final class BikeConnection: NSObject {
             try? await Task.sleep(for: Self.discoveryLimit)
             guard !Task.isCancelled, let self, self.lifecycle.owns(target.identifier, epoch: epoch),
                   self.state == .discovering else { return }
-            self.central.cancelPeripheralConnection(target)
-            self.scheduleRetry(after: .connectTimeout)
+            self.endFailedLink(.interrupted, cancelPeripheral: true)
         }
     }
 
-    private func scheduleRetry(after failure: BikeLinkFailure) {
-        tearDownLink()
-        guard wantConnection, let target = peripheral else {
-            state = .failed(failure)
-            return
-        }
-        attempt += 1
-        guard let delay = policy.delay(beforeAttempt: attempt) else {
-            wantConnection = false
-            state = .failed(.gaveUp(attempts: attempt - 1))
-            return
-        }
-        state = .reconnecting(attempt: attempt)
+    private func endFailedLink(_ reason: BikeLinkLifecycle.EndReason, cancelPeripheral: Bool) {
+        guard let target = peripheral,
+              let action = lifecycle.end(target.identifier, reason: reason, retryWith: wantConnection ? policy : nil)
+        else { return }
+        // Retire before requesting a cancel. Its callback must not own teardown or retry.
+        tearDownLink(retire: false)
+        target.delegate = nil
         retryTask?.cancel()
-        let epoch = lifecycle.epoch
-        retryTask = Task { [weak self] in
-            try? await Task.sleep(for: delay)
-            guard !Task.isCancelled, let self, self.wantConnection,
-                  self.lifecycle.owns(target.identifier, epoch: epoch) else { return }
-            self.connect(target)
+        if cancelPeripheral { central.cancelPeripheralConnection(target) }
+        switch action {
+        case .fail(let failure):
+            wantConnection = false
+            state = .failed(failure)
+        case .retry(let attempt, let delay):
+            state = .reconnecting(attempt: attempt)
+            let epoch = lifecycle.epoch
+            retryTask = Task { [weak self] in
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled, let self, self.wantConnection,
+                      self.lifecycle.owns(target.identifier, epoch: epoch) else { return }
+                self.connect(target)
+            }
         }
     }
 
     private func dropLinkForReconnect() {
-        guard let peripheral else { return }
-        central.cancelPeripheralConnection(peripheral)
+        guard !releasingLink else { return }
+        endFailedLink(.interrupted, cancelPeripheral: true)
     }
 
     private func tearDownLink(retire: Bool = true) {
@@ -332,14 +363,21 @@ final class BikeConnection: NSObject {
         guard let peripheral, lifecycle.validated(peripheral.identifier, epoch: lifecycle.epoch) else { return }
         retryTask?.cancel()
         discoveryTimeout?.cancel()
-        attempt = 0
+        lifecycle.resetRetryBudget()
         let transport = CoreBluetoothClusterTransport(peripheral: peripheral, navigation: navigation, status: status)
+        self.transport = transport
+        installValidatedLink(transport, info: info)
+    }
+
+    /// The write side of a validated link. Tests supply a recording transport here without starting the radio.
+    @discardableResult
+    func installValidatedLink(_ transport: ClusterWriteTransport, info: ClusterLinkInfo) -> ClusterWritePump {
         let pump = ClusterWritePump(transport: transport, clock: clock, link: info)
         pump.isChannelHeld = { [weak self] channel in self?.router.holds(channel) ?? false }
-        self.transport = transport
         self.pump = pump
         state = .ready(info)
         coordinator.linkReady(pump)
+        return pump
     }
 
     private func handleStateChange() {
@@ -348,14 +386,14 @@ final class BikeConnection: NSObject {
             if case .unavailable = state { state = .idle }
             if wantConnection || peripheral == nil { connectRemembered() }
         case .poweredOff:
-            tearDownLink()
+            if releasingLink { finishLinkRelease(cancelPeripheral: false) } else { tearDownLink() }
             state = .unavailable(.poweredOff)
         case .unauthorized:
             state = .unavailable(.unauthorized)
         case .unsupported:
             state = .unavailable(.unsupported)
         case .resetting:
-            tearDownLink()
+            if releasingLink { finishLinkRelease(cancelPeripheral: false) } else { tearDownLink() }
             state = .unavailable(.resetting)
         default:
             break
@@ -398,10 +436,9 @@ extension BikeConnection: CBCentralManagerDelegate {
     nonisolated func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         let id = peripheral.identifier
         MainActor.assumeIsolated {
-            guard let current = self.peripheral, current.identifier == id, lifecycle.isCurrent(id) else { return }
-            state = .discovering
-            startDiscoveryTimeout(for: current)
-            current.discoverServices([serviceUUID])
+            guard let current = self.peripheral, current.identifier == id, lifecycle.isCurrent(id),
+                  state != .discovering, !state.isReady else { return }
+            discoverLink(current)
         }
     }
 
@@ -409,7 +446,7 @@ extension BikeConnection: CBCentralManagerDelegate {
         let id = peripheral.identifier
         MainActor.assumeIsolated {
             guard self.peripheral?.identifier == id, lifecycle.isCurrent(id) else { return }
-            scheduleRetry(after: .connectTimeout)
+            endFailedLink(.interrupted, cancelPeripheral: false)
         }
     }
 
@@ -417,12 +454,11 @@ extension BikeConnection: CBCentralManagerDelegate {
                                     error: Error?) {
         let id = peripheral.identifier
         MainActor.assumeIsolated {
-            guard self.peripheral?.identifier == id else { return }
-            if wantConnection {
-                scheduleRetry(after: .connectTimeout)
+            guard self.peripheral?.identifier == id, lifecycle.isCurrent(id) else { return }
+            if releasingLink {
+                finishLinkRelease(cancelPeripheral: false)
             } else {
-                tearDownLink()
-                state = .idle
+                endFailedLink(.interrupted, cancelPeripheral: false)
             }
         }
     }
@@ -431,22 +467,22 @@ extension BikeConnection: CBCentralManagerDelegate {
 extension BikeConnection: CBPeripheralDelegate {
     nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         let id = peripheral.identifier
+        let failed = error != nil
         MainActor.assumeIsolated {
             guard self.peripheral?.identifier == id, lifecycle.isCurrent(id) else { return }
             // Once the link is up, discovery only serves the console's service list.
             if state.isReady {
+                guard !failed, !releasingLink else { return }
                 for service in self.peripheral?.services ?? [] {
                     self.peripheral?.discoverCharacteristics(nil, for: service)
                 }
                 recordGatt()
                 return
             }
+            guard state == .discovering else { return }
+            guard !failed else { return endFailedLink(.interrupted, cancelPeripheral: true) }
             guard let service = self.peripheral?.services?.first(where: { $0.uuid == serviceUUID }) else {
-                wantConnection = false
-                if let current = self.peripheral { central.cancelPeripheralConnection(current) }
-                tearDownLink()
-                state = .failed(.serviceNotFound)
-                return
+                return endFailedLink(.incompatible(.serviceNotFound), cancelPeripheral: true)
             }
             self.peripheral?.discoverCharacteristics([navigationUUID, statusUUID, controlUUID], for: service)
         }
@@ -455,12 +491,16 @@ extension BikeConnection: CBPeripheralDelegate {
     nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService,
                                 error: Error?) {
         let id = peripheral.identifier
+        let serviceID = service.uuid.uuidString
+        let failed = error != nil
         MainActor.assumeIsolated {
             guard self.peripheral?.identifier == id, lifecycle.isCurrent(id) else { return }
             if state.isReady {
-                recordGatt()
+                if !failed, !releasingLink { recordGatt() }
                 return
             }
+            guard state == .discovering, serviceID == ClusterGATT.service else { return }
+            guard !failed else { return endFailedLink(.interrupted, cancelPeripheral: true) }
             guard let current = self.peripheral,
                   let clusterService = current.services?.first(where: { $0.uuid == serviceUUID }) else { return }
             let characteristics = clusterService.characteristics ?? []
@@ -478,10 +518,7 @@ extension BikeConnection: CBPeripheralDelegate {
             case .success(let info):
                 if let navigation { linkValidated(info, navigation: navigation, status: status) }
             case .failure(let failure):
-                wantConnection = false
-                central.cancelPeripheralConnection(current)
-                tearDownLink()
-                state = .failed(failure)
+                endFailedLink(.incompatible(failure), cancelPeripheral: true)
             }
         }
     }

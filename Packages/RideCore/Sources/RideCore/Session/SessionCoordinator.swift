@@ -129,6 +129,7 @@ public final class SessionCoordinator {
     private var diagnosticFrame: (frame: [UInt8], startedAt: MonotonicInstant)?
     private var reroute: (id: UUID, session: SessionID, generation: RouteGeneration)?
     private var awaitMeasurementAfterReroute: MonotonicInstant?
+    private var linkRelease: (deadline: MonotonicInstant, complete: (() -> Void)?)?
 
     public init(clock: RideClock, configuration: SessionConfiguration = SessionConfiguration()) {
         self.clock = clock
@@ -211,7 +212,7 @@ public final class SessionCoordinator {
     /// exists; starting one cancels the probe.
     @discardableResult
     public func showDiagnosticFrame(_ frame: [UInt8]) -> Bool {
-        guard machine.session == nil, TbtFrame.hasValidChecksum(frame) else { return false }
+        guard machine.session == nil, linkRelease == nil, TbtFrame.hasValidChecksum(frame) else { return false }
         diagnosticFrame = (frame, clock.now)
         lastNavigationSentAt = nil
         sync()
@@ -219,6 +220,12 @@ public final class SessionCoordinator {
     }
 
     public func clearDiagnosticFrame() {
+        if requestFreshClear() != nil { return }
+        stopDiagnosticFrame()
+    }
+
+    /// Quiet cleanup when leaving a bench screen; an explicit button uses a fresh clear.
+    public func stopDiagnosticFrame() {
         diagnosticFrame = nil
         sync()
     }
@@ -230,7 +237,7 @@ public final class SessionCoordinator {
     /// a number identifying it; `clearRequestOutcome` reports only on that request.
     @discardableResult
     public func requestFreshClear() -> Int? {
-        guard machine.session == nil, let pump else { return nil }
+        guard machine.session == nil, linkRelease == nil, let pump else { return nil }
         diagnosticFrame = nil
         clearRequests += 1
         freshClear = (clearRequests, nil)
@@ -249,9 +256,31 @@ public final class SessionCoordinator {
 
     // MARK: Link side
 
+    /// Stops writes to this link after one final clear. The owner releases the
+    /// link (and calls `linkLost`) on acknowledgement, hand-off or timeout.
+    public func clearForLinkRelease(_ complete: @escaping () -> Void) {
+        guard linkRelease == nil else { return }
+        guard let pump else { complete(); return }
+        linkRelease = (clock.now + .seconds(1), complete)
+        diagnosticFrame = nil
+        // The release clear supersedes any pending bench clear; its answer can't
+        // count as evidence for the bench request.
+        if freshClear?.outcome == nil { freshClear?.outcome = .deliveryUncertain }
+        pump.discardPendingStatus()
+        submitClear(on: pump)
+        onActivity?()
+    }
+
+    private func finishLinkRelease() {
+        let complete = linkRelease?.complete
+        linkRelease?.complete = nil
+        complete?()
+    }
+
     public func linkReady(_ pump: ClusterWritePump) {
         self.pump?.reset()
         self.pump = pump
+        linkRelease = nil
         clearAcknowledged = false
         pump.onEvent = { [weak self] event in
             self?.record(event)
@@ -270,6 +299,7 @@ public final class SessionCoordinator {
     public func linkLost() {
         pump?.reset()
         pump = nil
+        linkRelease = nil
         if var fresh = freshClear, fresh.outcome == nil {
             fresh.outcome = .linkDown
             freshClear = fresh
@@ -283,6 +313,10 @@ public final class SessionCoordinator {
     }
 
     private func record(_ event: ClusterWriteEvent) {
+        switch event {
+        case .failed(.status), .timedOut(.status), .rejectedTooLarge(.status, _, _): return
+        default: break
+        }
         switch event {
         case .clearAcknowledged:
             clearAcknowledged = true
@@ -301,6 +335,7 @@ public final class SessionCoordinator {
                 break
             }
         }
+        if event == .clearAcknowledged || event == .clearHandedOff { finishLinkRelease() }
     }
 
     private func submitClear(on pump: ClusterWritePump) {
@@ -312,6 +347,9 @@ public final class SessionCoordinator {
     /// The earliest moment `tick()` has work to do, or nil when nothing is due
     /// until some external event. Used to schedule wakes instead of polling.
     public var nextDeadline: MonotonicInstant? {
+        if let release = linkRelease {
+            return [release.complete != nil ? release.deadline : nil, pump?.nextDeadline].compactMap { $0 }.min()
+        }
         var deadlines: [MonotonicInstant] = []
         if let snapshot = machine.latest, case .guidance = intent {
             deadlines.append((snapshot.measurementAt ?? snapshot.observedAt) + configuration.freshness)
@@ -333,6 +371,10 @@ public final class SessionCoordinator {
 
     /// Drives the watchdog, resend cadence, status heartbeat and write timeouts.
     public func tick() {
+        if let release = linkRelease, release.complete != nil, clock.now >= release.deadline {
+            finishLinkRelease()
+            return
+        }
         pump?.tick()
         sync()
     }
@@ -419,7 +461,7 @@ public final class SessionCoordinator {
            machine.session != nil || now.duration(since: held.startedAt) > configuration.freshness {
             diagnosticFrame = nil
         }
-        guard let pump else { return }
+        guard linkRelease == nil, let pump else { return }
 
         if let held = diagnosticFrame {
             if lastNavigationSentAt.map({ now.duration(since: $0) >= configuration.navigationResendInterval }) ?? true {
