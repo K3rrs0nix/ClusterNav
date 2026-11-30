@@ -118,7 +118,7 @@ The [setup guide](docs/setup.md) covers Xcode first-launch setup, Developer Mode
 - **Stops on the way.** In a live preview with no stop yet, open **Fuel or a rest stop on the way**. Places come from Apple Maps, listed with the least added time first; picking one plans the ride again, to the stop first. Not yet tried against live Apple Maps results.
 - **Ride plans.** In the route preview, tap **Save as a ride plan**. Plans appear on the Ride tab; using one sets Avoid tolls and Avoid highways to the plan's choices and asks for a fresh route.
 - **History.** Turn on **Keep ride history** in the History tab to keep the date, ride time and an estimated distance of each ride for 30 days. No positions are stored.
-- **GPS Recaps.** Open **History → GPS Recaps** and turn on **Record GPS tracks** before starting a new ride. It is off by default, separate from ride history, and never backfills earlier rides. A recap shows only the GPS fixes the app accepted; gaps are left unconnected. Open a recap to **Export GPX** or delete it. The export screen shows exactly what will be shared and, by default, hides every point within 500 m of where the recording started and ended. An export contains precise coordinates, timestamps and GPS accuracy, and deleting the recap does not remove exported copies.
+- **GPS Recaps.** Open **History → GPS Recaps** and turn on **Record GPS tracks** before starting a new ride. It is off by default, separate from ride history, and never backfills earlier rides. A recap shows only the GPS fixes the app accepted; gaps are left unconnected. Open a recap to **Export GPX** or delete it. The export uses the track shown in the preview. By default it hides at least 500 m around the recorded start and end, with a larger trim for uncertain GPS fixes. An export contains precise coordinates, timestamps and GPS accuracy, and deleting the recap does not remove exported copies.
 
 ## Project layout
 
@@ -153,16 +153,17 @@ scripts/test.sh all
 | Smoke test | One independent flow: enter a destination, check the pin, start a simulated ride, see a turn, end the ride. |
 | UI tests | Destination entry, confirmation, start and stop in simulation mode, settings, the bench tools and the Pre-Ride Ready panel. |
 
-Neither suite validates road safety or physical-cluster compatibility. Three UI tests that tap a switch fail intermittently in the simulator.
+Neither suite validates road safety or physical-cluster compatibility. In the [recorded simulator run](docs/support-matrix.md#software-checks-and-open-device-questions), two switch-tap tests passed on a rerun.
 
 ## Current limits
 
 - Locked-screen and background operation on a physical device remain unverified. Declared background modes and simulator behaviour are not proof of reliability on the road.
 - Road reliability is not validated and six-hour endurance has not been verified. Do bike checks while parked.
 - Cluster timeout after disconnection remains unverified on the N250. Status packet profiles require separate parked validation.
+- Auto-reconnect makes up to 20 attempts (about 9½ minutes if every connection attempt times out). After that, use **Bike → Connect** while parked.
 - Real helmet or earphone voice output and sharing from another app's Share sheet still need device testing.
 - ETA is Apple's route time scaled by remaining distance. Traffic is not refreshed until a reroute.
-- Maneuver classification uses English instructions, with a more conservative geometry fallback for other languages.
+- Guidance supports **left-hand traffic only**. Maneuver classification uses English instructions, with a more conservative geometry fallback for other languages.
 - iOS does not let this app answer phone calls or read caller names.
 
 ## Documentation
