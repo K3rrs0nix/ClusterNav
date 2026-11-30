@@ -176,7 +176,10 @@ public final class GuidanceEngine {
             }
             let geometry = Self.geometry(polyline, at: along, stepLength: next - along, roundabout: false)
             let (maneuver, direction) = ManeuverClassifier.classify(cues, geometry,
-                                                                    drivingSide: configuration.drivingSide)
+                                                                     drivingSide: configuration.drivingSide)
+            // With no road past the destination, unreadable arrival text has no
+            // geometry to classify. Let the arrival below own that position.
+            if maneuver == .unsupported, along >= polyline.length { continue }
             maneuvers.append(PlannedManeuver(along: along, maneuver: maneuver, roundaboutDirection: direction,
                                              road: Self.road(instructions)))
         }
@@ -211,10 +214,8 @@ public final class GuidanceEngine {
         let tolerance = configuration.offRouteMetres + min(fix.horizontalAccuracy, 25)
         let gap = lastOnRoute.map { fix.observedAt.duration(since: $0) } ?? .zero
         let gapSeconds = Double(gap.components.seconds) + Double(gap.components.attoseconds) / 1e18
-        let ahead = configuration.searchAheadMetres + max(gapSeconds, 0) * configuration.maxSpeedMetresPerSecond
-        let projected = polyline.project(fix.coordinate,
-                                         within: progressMetres - configuration.searchBehindMetres,
-                                         progressMetres + ahead)
+        let projected = snap(fix, tolerance: tolerance,
+                             reach: max(gapSeconds, 0) * configuration.maxSpeedMetresPerSecond)
         guard let projected, projected.offset <= tolerance else {
             offRouteCount += 1
             guard offRouteCount >= configuration.offRouteFixes else {
@@ -235,6 +236,22 @@ public final class GuidanceEngine {
             return GuidanceUpdate(snapshot: snapshot(.arrived, at: fix.observedAt), requestReroute: false)
         }
         return GuidanceUpdate(snapshot: guidance(at: fix.observedAt), requestReroute: false)
+    }
+
+    /// The first fit ahead, so a way back beside the route (a U-turn) can't win by being a few
+    /// metres nearer; if nothing fits ahead, a point within `reach` nearer by more than the
+    /// fix's accuracy (the rider went round); failing both, the nearest point in the window.
+    private func snap(_ fix: LocationFix, tolerance: Double, reach: Double) -> (along: Double, offset: Double)? {
+        let ahead = progressMetres + configuration.searchAheadMetres + reach
+        if var fit = polyline.projectForward(fix.coordinate, from: progressMetres, ahead) {
+            if fit.along - progressMetres < 0.01,
+               let reached = polyline.project(fix.coordinate, within: progressMetres, progressMetres + reach),
+               reached.offset + fix.horizontalAccuracy < fit.offset {
+                fit = reached
+            }
+            if fit.offset <= tolerance { return fit }
+        }
+        return polyline.project(fix.coordinate, within: progressMetres - configuration.searchBehindMetres, ahead)
     }
 
     private func guidance(at instant: MonotonicInstant) -> NavigationSnapshot {

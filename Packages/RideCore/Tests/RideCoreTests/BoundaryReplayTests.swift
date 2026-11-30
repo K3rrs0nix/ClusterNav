@@ -32,14 +32,15 @@ struct BoundaryReplayTests {
         #expect(runner.snapshots.allSatisfy { $0.step?.maneuver == .turnRight })
     }
 
-    @Test func aParallelRoadBeyondToleranceReroutesOnceAndStaysCleared() throws {
-        // A different road 80 m away, ridden for a minute: one decision, no return to guidance.
+    @Test func aParallelRoadBeyondToleranceThrottlesRerouteRequestsAndStaysCleared() throws {
+        // A different road 80 m away, ridden for a minute: one request per retry interval, no return to guidance.
         let runner = CoreReplayRunner(route: straightThenRight)
         _ = runner.run(try trace((0..<60).map { (x: 80.0, y: Double($0) * 15) }))
         let states = runner.snapshots.map(\.state)
         let firstReroute = try #require(states.firstIndex(of: .rerouting))
         #expect(firstReroute <= 3, "decided within the first few fixes")
         #expect(states[firstReroute...].allSatisfy { $0 == .rerouting }, "it does not flip back while still off the route")
+        #expect(runner.rerouteRequests.map(\.offset) == [2_100, 17_100, 32_100, 47_100].map { .milliseconds($0) })
         guard case .clear = try #require(runner.intents.last) else {
             Issue.record("the dashboard must not show a turn for a road the rider is not on")
             return
@@ -88,7 +89,7 @@ struct BoundaryReplayTests {
             let first = try #require(engine.maneuvers.first)
             #expect(first.maneuver == .roundaboutClockwise, "sweep \(sweep): got \(first.maneuver)")
             #expect(first.roundaboutDirection == direction, "sweep \(sweep)")
-            #expect(first.countdownAlong != nil, "the countdown ends at the ring's entry")
+            #expect(first.countdownAlong <= first.along - 10, "the countdown ends at the ring's entry")
         }
     }
 
@@ -123,6 +124,30 @@ struct BoundaryReplayTests {
         #expect((ring.first?.distanceMetres ?? 0) < 320, "a roundabout is counted down to its entry")
         #expect(RouteRehearsal.steps(for: FixtureRoute.demo).count == FixtureRoute.demo.steps.count)
         #expect(RouteRehearsal.steps(for: PlannedRoute(steps: [], expectedTravelSeconds: 0)).isEmpty)
+    }
+
+    @Test(arguments: ["Arrive at the destination", "Das Ziel befindet sich auf der rechten Seite", "गंतव्य आपके बाईं ओर है"])
+    func arrivalGuidesTheFinalLegRegardlessOfInstructionLanguage(_ arrival: String) throws {
+        let route = PlannedRoute(steps: [
+            PlannedStep(points: [at(0, 0)], instructions: ""),
+            PlannedStep(points: [at(0, 0), at(0, 500)], instructions: "Turn right onto First Cross"),
+            PlannedStep(points: [at(0, 500), at(2_000, 500)], instructions: arrival),
+        ], expectedTravelSeconds: 150)
+        #expect(RouteRehearsal.steps(for: route).map(\.maneuver) == [.turnRight, .arrival])
+        let runner = CoreReplayRunner(route: route)
+        _ = runner.run(try trace([(0, 400), (810, 500), (1_710, 500), (1_950, 500)], everyMilliseconds: 20_000))
+        #expect(runner.snapshots.map { $0.step?.maneuver } == [.turnRight, .arrival, .arrival, .arrival])
+        guard case .guidance(let fields, _) = runner.intents.last else {
+            Issue.record("On the final leg the dashboard should show the destination")
+            return
+        }
+        #expect(fields.icon == ClusterIcon.destinationReached && fields.stepMetres == 50)
+        var planner = VoicePromptPlanner()
+        #expect(runner.snapshots.dropFirst().compactMap { planner.prompt(for: $0) } == [
+            "In 1.2 kilometres, you will arrive at your destination.",
+            "In 300 metres, you will arrive at your destination.",
+            "Now, you will arrive at your destination.",
+        ])
     }
 
     @Test func stopsAreRankedByAddedMinutesNotByDistanceFromTheRoute() throws {

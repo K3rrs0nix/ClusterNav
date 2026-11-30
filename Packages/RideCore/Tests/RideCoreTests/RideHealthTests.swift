@@ -39,6 +39,11 @@ struct RideHealthTests {
         #expect(!RideHealthEvaluator.evaluate(input(.measured(age: .seconds(1), accuracy: 70))).directionEligible)
     }
 
+    @Test(arguments: [50.0, 50.1])
+    func accuracyBoundaryControlsDirectionEligibility(_ accuracy: Double) {
+        #expect(RideHealthEvaluator.evaluate(input(.measured(age: .seconds(1), accuracy: accuracy))).directionEligible == (accuracy == 50))
+    }
+
     @Test func failedRerouteKeepsAnOnRouteRiderGuided() {
         let failed = RideHealthEvaluator.evaluate(input(route: .failed("Network error.")))
         #expect(failed.primary.action == .retryRoute)

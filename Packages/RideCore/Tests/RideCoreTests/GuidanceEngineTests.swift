@@ -118,6 +118,11 @@ struct GuidanceEngineTests {
         #expect(after.step?.distanceMetres == 280)
     }
 
+    @Test(arguments: [50.0, 50.1])
+    func fixesRespectTheAccuracyBoundary(_ accuracy: Double) {
+        #expect(engine.update(fix(0, 200, accuracy: accuracy, t: 1)).snapshot.state == (accuracy == 50 ? .active : .noLocation))
+    }
+
     @Test func progressNeverRunsBackwards() {
         let e = engine
         _ = e.update(fix(0, 300, t: 1))
@@ -160,6 +165,55 @@ struct GuidanceEngineTests {
         _ = e.update(fix(0, 10, t: 0))
         for t in 1...3 { _ = e.update(fix(400, 880, t: t)) }
         #expect(e.progressMetres < 20, "a fix near the destination must not teleport progress")
+    }
+
+    /// North 300 m, a U-turn, back south `separation` metres to the east, then left (east).
+    func uTurnRoute(separation: Double) -> PlannedRoute {
+        PlannedRoute(steps: [
+            PlannedStep(points: [at(0, 0)], instructions: ""),
+            PlannedStep(points: [at(0, 0), at(0, 300)], instructions: "Make a U-turn"),
+            PlannedStep(points: [at(0, 300), at(separation, 300), at(separation, 100)],
+                        instructions: "Turn left onto Second Main"),
+            PlannedStep(points: [at(separation, 100), at(separation + 200, 100)], instructions: "Arrive at the destination"),
+        ], expectedTravelSeconds: 60)
+    }
+
+    @Test(arguments: [12.0, 0.0])
+    func aUTurnWhoseWayBackRunsBesideTheWayInIsNotSkipped(separation: Double) throws {
+        // A median U-turn: the way back is inside the snapping window and only a few metres off.
+        let e = try #require(GuidanceEngine(route: uTurnRoute(separation: separation), session: session,
+                                            generation: RouteGeneration(0)))
+        #expect(e.maneuvers.map(\.maneuver) == [.uTurnRight, .turnLeft, .arrival])
+        let turnAt = try #require(e.maneuvers.first?.along)
+        var t = 0
+        // 15 m/s up to the turn; with the legs apart, the fix 150 m before it lands 7 m towards the way back.
+        for y in stride(from: 0.0, to: 300, by: 15) {
+            let x = separation > 0 && y == 150 ? 7.0 : 0
+            let s = e.update(fix(x, y, t: t)).snapshot
+            t += 1
+            #expect(s.state == .active && s.step?.maneuver == .uTurnRight,
+                    "y \(y): \(s.state), \(String(describing: s.step?.maneuver))")
+            #expect(e.progressMetres <= turnAt, "y \(y): progress \(e.progressMetres)")
+        }
+        for down in stride(from: 0.0, to: 200, by: 15) {
+            let update = e.update(fix(separation, 300 - down, t: t))
+            t += 1
+            #expect(update.snapshot.state == .active && !update.requestReroute, "\(down) m back")
+            #expect(update.snapshot.step?.maneuver == .turnLeft, "\(down) m back")
+        }
+    }
+
+    @Test func waitingAtAUTurnKeepsItAndAFixAlreadyRoundItMovesOn() throws {
+        let e = try #require(GuidanceEngine(route: uTurnRoute(separation: 12), session: session,
+                                            generation: RouteGeneration(0)))
+        for (t, y) in stride(from: 0.0, through: 285, by: 15).enumerated() { _ = e.update(fix(0, y, t: t)) }
+        // Waiting 15 m short of the turn, with fixes just behind the progress and 7 m towards the way back.
+        for t in 20...22 {
+            #expect(e.update(fix(7, 283, t: t)).snapshot.step?.maneuver == .uTurnRight, "t \(t)")
+        }
+        // The next fix is already 18 m back down the other side.
+        let round = e.update(fix(12, 282, t: 23)).snapshot
+        #expect(round.state == .active && round.step?.maneuver == .turnLeft)
     }
 
     @Test func arrivalIsStickyAndPoorFixesAreNoLocation() {

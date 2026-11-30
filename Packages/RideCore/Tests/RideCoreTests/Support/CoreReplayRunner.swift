@@ -64,6 +64,7 @@ final class CoreReplayRunner {
     private(set) var log: [String] = []
     private(set) var snapshots: [NavigationSnapshot] = []
     private(set) var intents: [DashboardIntent] = []
+    private(set) var rerouteRequests: [MonotonicInstant] = []
     var navigationWrites: [[UInt8]] { transport.navigationWrites }
 
     init(route: PlannedRoute = cityRoute) {
@@ -96,9 +97,10 @@ final class CoreReplayRunner {
                                         timestamp: clock.wallNow.addingTimeInterval(-Double(event.age ?? 0) / 1_000))
             switch admission.admit(sample, receiptWall: clock.wallNow, receiptMonotonic: clock.now) {
             case .success(let fix):
-                let snapshot = engine.update(fix.fix).snapshot
-                snapshots.append(snapshot)
-                coordinator.receive(snapshot)
+                let update = engine.update(fix.fix)
+                if update.requestReroute { rerouteRequests.append(clock.now) }
+                snapshots.append(update.snapshot)
+                coordinator.receive(update.snapshot)
             case .failure(let reason):
                 log.append("rejected \(reason)")
             }

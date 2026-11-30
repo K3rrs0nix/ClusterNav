@@ -62,6 +62,23 @@ struct RoutePolyline: Sendable {
         return best
     }
 
+    /// Walking forward from `lower`, the first point where the distance to `c` stops falling,
+    /// so a later stretch doubling back beside the line (a U-turn) cannot win as `project` lets it.
+    func projectForward(_ c: Coordinate, from lower: Double, _ upper: Double) -> (along: Double, offset: Double)? {
+        guard lower <= upper else { return nil }
+        let p = local(c)
+        for i in 0..<(xy.count - 1) where cumulative[i + 1] >= lower && cumulative[i] <= upper {
+            let a = xy[i], ab = xy[i + 1] - a
+            let segment = cumulative[i + 1] - cumulative[i]
+            let minT = max((lower - cumulative[i]) / segment, 0)
+            let maxT = min((upper - cumulative[i]) / segment, 1)
+            let t = min(max(Self.dot(p - a, ab) / (segment * segment), minT), maxT)
+            if t == 1, i + 2 < xy.count, cumulative[i + 1] < upper { continue }
+            return (cumulative[i] + t * segment, Self.length(p - (a + ab * t)))
+        }
+        return nil
+    }
+
     func point(at along: Double) -> SIMD2<Double> {
         let d = min(max(along, 0), length)
         var lo = 0, hi = cumulative.count - 1
