@@ -32,6 +32,15 @@ public enum MapLinkParser {
     /// Shared text longer than this is not parsed at all.
     public static let maxInputBytes = 4 * 1_024
 
+    /// The share extension keeps a bounded prefix without cutting a UTF-8 scalar in half.
+    public static func boundedShareText(_ text: String) -> String {
+        let bytes = text.utf8
+        guard var end = bytes.index(bytes.startIndex, offsetBy: maxInputBytes, limitedBy: bytes.endIndex),
+              end != bytes.endIndex else { return text }
+        while bytes[end] & 0xC0 == 0x80 { bytes.formIndex(before: &end) }
+        return String(decoding: bytes[..<end], as: UTF8.self)
+    }
+
     public static func parse(_ text: String) -> MapLinkResult? {
         guard text.utf8.count <= maxInputBytes else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -155,10 +164,21 @@ public enum MapLinkParser {
     }
 
     private static func url(from token: Substring) -> URL? {
-        var candidate = String(token).trimmingCharacters(in: CharacterSet(charactersIn: "<>\"'"))
-        if candidate.hasPrefix("(") { candidate.removeFirst() }
-        if candidate.hasSuffix(")"), !candidate.contains("(") { candidate.removeLast() }
+        // Short-link codes don't include sentence-ending dots or commas. Leave
+        // other URLs alone, where a trailing character may be part of a query value.
+        let shortCandidate = unwrapped(token.trimmingCharacters(in: CharacterSet(charactersIn: ".,")))
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".,"))
+        if shortCandidate.hasPrefix("http"), let url = URL(string: shortCandidate),
+           let host = url.host, isShortLinkHost(host) { return url }
+        let candidate = unwrapped(String(token))
         guard candidate.hasPrefix("http") || candidate.lowercased().hasPrefix("geo:") else { return nil }
         return URL(string: candidate)
+    }
+
+    private static func unwrapped(_ token: String) -> String {
+        var candidate = token.trimmingCharacters(in: CharacterSet(charactersIn: "<>\"'"))
+        if candidate.hasPrefix("(") { candidate.removeFirst() }
+        if candidate.hasSuffix(")"), !candidate.contains("(") { candidate.removeLast() }
+        return candidate
     }
 }

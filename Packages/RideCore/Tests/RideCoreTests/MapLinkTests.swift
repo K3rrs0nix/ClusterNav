@@ -81,6 +81,22 @@ struct MapLinkTests {
         #expect(MapLinkParser.parse("check https://goo.gl/maps/xyz") == .needsExpansion(URL(string: "https://goo.gl/maps/xyz")!))
     }
 
+    @Test(arguments: ["Meet here %@.", "Meet here %@, please", "Meet here (%@)."])
+    func sentencePunctuationIsNotPartOfAShortLink(_ message: String) {
+        let url = URL(string: "https://maps.app.goo.gl/AbCdEf123")!
+        #expect(MapLinkParser.parse(String(format: message, url.absoluteString)) == .needsExpansion(url))
+    }
+
+    @Test func shareLimitKeepsACompleteUTF8Prefix() {
+        let link = "https://maps.apple.com/?ll=12.97,77.59"
+        for padding in [" ", "  ", "   "] {
+            let shared = MapLinkParser.boundedShareText(link + padding + String(repeating: "ಕ", count: 2_000))
+            #expect((MapLinkParser.maxInputBytes - 2...MapLinkParser.maxInputBytes).contains(shared.utf8.count))
+            #expect(place(shared)?.0 == 12.97)
+            #expect(!shared.contains("\u{FFFD}"))
+        }
+    }
+
     @Test func rejectsNonLocations() {
         #expect(MapLinkParser.parse("") == nil)
         #expect(MapLinkParser.parse("hello there") == nil)
