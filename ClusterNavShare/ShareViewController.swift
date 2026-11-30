@@ -31,13 +31,13 @@ final class ShareViewController: UIViewController {
         var texts: [String] = []
         for provider in providers.prefix(Self.maxProviders) {
             guard let text = await Self.text(from: provider) else { continue }
-            let bounded = String(text.utf8.prefix(MapLinkParser.maxInputBytes)) ?? ""
+            let bounded = MapLinkParser.boundedShareText(text)
             if MapLinkParser.parse(bounded) != nil {
                 return deliver(bounded)
             }
             texts.append(bounded)
         }
-        let joined = String(texts.joined(separator: " ").utf8.prefix(MapLinkParser.maxInputBytes)) ?? ""
+        let joined = MapLinkParser.boundedShareText(texts.joined(separator: " "))
         if MapLinkParser.parse(joined) != nil {
             deliver(joined)
         } else {
@@ -46,7 +46,7 @@ final class ShareViewController: UIViewController {
     }
 
     private func deliver(_ text: String) {
-        status.result = ShareInbox.put(text) ? .sent : .failed
+        status.result = ShareInbox().put(text) ? .sent : .failed
     }
 
     private static func text(from provider: NSItemProvider) async -> String? {

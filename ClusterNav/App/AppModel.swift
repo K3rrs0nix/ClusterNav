@@ -747,9 +747,12 @@ final class AppModel {
     }
 
     /// Copies the Share extension's hand-off into the inbox, then clears it.
-    func checkShareInbox() {
-        guard let text = ShareInbox.peek() else { return }
-        if receiveIncoming(text) || MapLinkParser.parse(text) == nil { ShareInbox.clear() }
+    func checkShareInbox(_ handoff: ShareInbox = ShareInbox()) {
+        var handled: Set<String> = []
+        for text in handoff.peek() where !handled.contains(text) {
+            if receiveIncoming(text) || MapLinkParser.parse(text) == nil { handled.insert(text) }
+        }
+        handoff.discard(handled)
     }
 
     // MARK: Ride lifecycle

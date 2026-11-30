@@ -276,6 +276,18 @@ struct InboxFlowTests {
         #expect(pending.label == "Fuel" && pending.provenance == .shared)
     }
 
+    @Test func bothSharesAreCopiedBeforeTheHandOffIsCleared() {
+        let name = "ClusterNavTests.share.\(UUID())"
+        let handoff = ShareInbox(name: name)
+        defer { UIPasteboard.remove(withName: UIPasteboard.Name(name)) }
+        h.startRide()
+        #expect(handoff.put("geo:13.01,77.58"))
+        #expect(handoff.put("geo:13.02,77.61"))
+        h.model.checkShareInbox(handoff)
+        #expect(h.model.inbox.items.compactMap { $0.coordinate?.latitude }.sorted() == [13.01, 13.02])
+        #expect(handoff.peek().isEmpty)
+    }
+
     @Test func failedReplacementKeepsTheCurrentRide() {
         h.startRide()
         let ride = h.model.ride?.id
