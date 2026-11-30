@@ -4,12 +4,13 @@ public enum HexBytes {
     public static func parse(_ text: String) -> [UInt8]? {
         var digits = text.lowercased().replacingOccurrences(of: "0x", with: "")
         digits.removeAll { $0 == " " || $0 == "," || $0 == ":" || $0 == "-" || $0 == "\n" || $0 == "\t" }
-        guard !digits.isEmpty, digits.count % 2 == 0, digits.allSatisfy(\.isHexDigit) else { return nil }
+        guard !digits.isEmpty, digits.count % 2 == 0, digits.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return nil }
         var bytes: [UInt8] = []
         var index = digits.startIndex
         while index < digits.endIndex {
             let next = digits.index(index, offsetBy: 2)
-            bytes.append(UInt8(digits[index..<next], radix: 16)!)
+            guard let byte = UInt8(digits[index..<next], radix: 16) else { return nil }
+            bytes.append(byte)
             index = next
         }
         return bytes

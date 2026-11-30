@@ -231,6 +231,7 @@ struct HexBytesTests {
         #expect(HexBytes.parse("aBcD") == [0xAB, 0xCD])
         #expect(HexBytes.parse("114") == nil)
         #expect(HexBytes.parse("zz") == nil)
+        #expect(HexBytes.parse("１１") == nil)
         #expect(HexBytes.parse("") == nil)
     }
 
