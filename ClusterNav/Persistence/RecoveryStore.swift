@@ -4,7 +4,8 @@ import RideCore
 
 /// The journey journal for "resume after an interruption". Off until the rider
 /// accepts the disclosure. Stores intent only (destination, stop, leg, preferences),
-/// never a route, instructions or a position, and forgets it after 24 hours.
+/// never a route, instructions or a position. An expired record (24 hours) is
+/// removed the next time recovery is checked.
 @MainActor
 @Observable
 final class RecoveryStore {
@@ -23,12 +24,16 @@ final class RecoveryStore {
                           maxBytes: 64 * 1_024, io: io)
         self.defaults = defaults
         enabled = defaults.bool(forKey: Self.enabledKey)
+        if !enabled { defaults.removeObject(forKey: Self.finishedKey) }
     }
 
     func setEnabled(_ on: Bool) {
         enabled = on
         defaults.set(on, forKey: Self.enabledKey)
-        if !on { discard() }
+        if !on {
+            defaults.removeObject(forKey: Self.finishedKey)
+            discard()
+        }
     }
 
     /// Reads the journal at launch. Never requests a route or starts anything.
@@ -47,12 +52,16 @@ final class RecoveryStore {
             problem = "The saved ride was damaged. Discard it to continue."
             return nil
         }
+        if pruneExpired(now: now) {
+            if journal.isEmpty { discard() } else { write() }
+        }
         return RecoveryPolicy.offer(for: journal, now: now, suppressed: finished(now: now))
     }
 
     /// Best effort, before the start commits. A failure is reported, never blocking.
     func recordPendingStart(_ context: RideContext, reason: String, now: Date) {
         guard enabled else { return }
+        pruneExpired(now: now)
         journal.pendingStart = PendingStart(context: context, reason: reason, recordedAt: now)
         write()
     }
@@ -71,16 +80,28 @@ final class RecoveryStore {
 
     /// The ride is over (arrived or ended): it must never be offered again.
     func finish(_ ride: RideID, now: Date) {
+        guard enabled else { return }
         var list = finishedList(now: now)
         list.append(FinishedRide(id: ride.raw, at: now))
         defaults.set(try? JSONEncoder().encode(list), forKey: Self.finishedKey)
         journal = RecoveryJournal()
-        // With recovery off this ride wrote nothing, so there is nothing of ours to clean up.
-        guard enabled else { return }
         // Look at the file itself before deleting: an unreadable journal is kept until
         // the rider explicitly discards it, even if it was never checked this session.
         _ = try? file.load()
         if !isBlocked { discard() }
+    }
+
+    /// Keep a still-current pending/committed entry if only the other one expired.
+    @discardableResult
+    private func pruneExpired(now: Date) -> Bool {
+        let before = journal
+        if let intent = journal.lastCommitted, now.timeIntervalSince(intent.checkpointAt) >= RecoveryPolicy.lifetime {
+            journal.lastCommitted = nil
+        }
+        if let pending = journal.pendingStart, now.timeIntervalSince(pending.recordedAt) >= RecoveryPolicy.lifetime {
+            journal.pendingStart = nil
+        }
+        return before != journal
     }
 
     /// A saved ride exists but can't be read; it is preserved until an explicit discard.

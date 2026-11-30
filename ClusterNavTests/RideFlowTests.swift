@@ -372,7 +372,35 @@ struct RecoveryFlowTests {
     @Test func recoveryOffStoresNothing() {
         let h = RideHarness()
         h.startRide()
+        h.model.stopNavigation()
         #expect(!FileManager.default.fileExists(atPath: h.storage.appendingPathComponent("recovery.json").path))
+        #expect(h.defaults.object(forKey: "recoveryFinishedRides") == nil)
+        h.wait()
+        h.model.recovery.setEnabled(true)
+        h.startRide()
+        h.model.stopNavigation()
+        #expect(h.defaults.data(forKey: "recoveryFinishedRides") != nil)
+        h.model.recovery.setEnabled(false)
+        #expect(h.defaults.object(forKey: "recoveryFinishedRides") == nil)
+    }
+
+    @Test func expiredRecoveryIsRemovedAndNeverCopiedIntoANewPendingStart() throws {
+        let h = RideHarness()
+        let context = try #require(RideContext(itinerary: Itinerary(final: RideDestination(
+            coordinate: h.office, label: "Office", provenance: .manual)), preferences: RoutePreferences()))
+        let now = h.clock.wallNow
+        let yesterday = now.addingTimeInterval(-25 * 3_600)
+        h.model.recovery.setEnabled(true)
+        h.model.recovery.commit(context, startedAt: yesterday, now: yesterday)
+        let file = RecordFile<RecoveryJournal>(directory: h.storage, name: "recovery.json", schemaVersion: 1, maxBytes: 65_536)
+        #expect(FileManager.default.fileExists(atPath: file.url.path))
+        let reopened = RecoveryStore(directory: h.storage, defaults: h.defaults)
+        #expect(reopened.offer(now: now) == nil)
+        #expect(!FileManager.default.fileExists(atPath: file.url.path))
+        reopened.recordPendingStart(context, reason: "initial", now: now)
+        let loaded = try file.load()
+        let saved = try #require(loaded)
+        #expect(saved.lastCommitted == nil && saved.pendingStart?.recordedAt == now)
     }
 }
 

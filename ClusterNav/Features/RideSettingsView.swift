@@ -80,7 +80,7 @@ struct RideSettingsView: View {
                 } header: {
                     Text("Ride recovery")
                 } footer: {
-                    Text("Keeps the destination, any stop and your route options on this phone for up to 24 hours, so you can resume if the app stops. No route, directions or position is kept. Turning this off deletes it.")
+                    Text("You can resume for 24 hours after the last checkpoint. ClusterNav keeps the destination, any stop and your route options on this phone until the next recovery check after expiry. No route, directions or position is kept. Turning this off deletes the record.")
                 }
 
                 Section {
@@ -123,7 +123,7 @@ struct RideSettingsView: View {
                 Button("Turn on") { model.recovery.setEnabled(true) }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("ClusterNav will store the destination and stop of your current ride on this phone (not in backups) for up to 24 hours. Resuming always asks first and gets a fresh route.")
+                Text("ClusterNav stores your current destination and stop on this phone, excluded from backups. Recovery expires after 24 hours; ClusterNav deletes the expired record when it next checks. Resuming always asks first and gets a fresh route.")
             }
         }
     }
