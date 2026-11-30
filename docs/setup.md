@@ -41,7 +41,7 @@ SIMULATOR_UDID=<udid> scripts/test.sh app             # app + UI tests on a simu
 4. Free Personal Team installs **expire after 7 days**; reconnect and Run again to renew.
 
 The app uses **Apple Maps** car routing (no key, no billing). On first use it shows Apple's required notice
-("YOUR USE OF THIS REAL TIME ROUTE GUIDANCE APPLICATION IS AT YOUR SOLE RISK …"). Diagnostics → Simulation mode
+("YOUR USE OF THIS REAL TIME ROUTE GUIDANCE APPLICATION IS AT YOUR SOLE RISK …"). Ride settings → Advanced → Simulation mode
 replays a synthetic route instead, with no route requests.
 
 ## 4. Optional: Google navigation (only after GATE-1 and GATE-2 pass)
@@ -61,8 +61,9 @@ Local limits (20 destinations/day, 600/month) are counted on the phone before ea
 reinstall and cannot see other usage on your billing account; they are not a zero-charge guarantee.
 
 ## 5. Bike pairing
-Close the official Bajaj app and disconnect other phones. Bike tab > Scan > pick your bike. Status packets
-stay off until a profile is proven on the N250 (`N250_STATUS_PROFILE` in Local.xcconfig after task 9).
+Close the official Bajaj app and disconnect other phones. Bike tab > Scan > pick your bike. Status packets are off by
+default. The **Status packet** picker in Diagnostics enables a profile for parked testing and remembers that choice;
+`N250_STATUS_PROFILE` can also set a build default. Turn the packets off when the chosen profile has not been validated.
 
 ## Regenerating protocol vectors
 ```sh

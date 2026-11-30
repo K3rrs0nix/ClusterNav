@@ -30,8 +30,8 @@ writes `Packages/RideCore/Tests/RideCoreTests/Resources/golden-vectors.json` (sy
 | Out-of-range input | Silently wraps (hour > 15, exit > 15, km > 65,535) or clamps negatives | **Rejected**; the session clears the dashboard instead |
 | Unknown maneuver | Upstream maps to wrong-way (66) | **Suppressed** (clear), never wrong-way or straight |
 | Blink | Icon + 32 when step < 100 m, except destination | Same |
-| Roundabout exit | High nibble of byte 7 (upstream relay actually always sends 0) | Angle value from Google's exit direction via `RoundaboutCalibration.n250`; unknown/undrawable → dashboard cleared |
-| General status | Legacy 55 bytes (no checksum) / V2 89 bytes (checksum @88); heartbeat shared, wrapping | Both profiles, neutral phone fields; none sent until a profile is proven on the N250 |
+| Roundabout exit | High nibble of byte 7 (upstream relay actually always sends 0) | The Apple build uses route geometry and step text to derive an exit direction, then `RoundaboutCalibration.n250` maps it to an angle; unknown/undrawable → dashboard cleared |
+| General status | Legacy 55 bytes (no checksum) / V2 89 bytes (checksum @88); heartbeat shared, wrapping | Both profiles. Off by default; the build can set a default and the saved Diagnostics selection can turn packets on or off at runtime. Selection is not proof of compatibility. |
 
 ## Open hazards (need the parked-bike test)
 
