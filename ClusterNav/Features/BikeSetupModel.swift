@@ -126,7 +126,9 @@ final class BikeSetupModel {
     /// The wizard's own clear, judged only by its own answer.
     private(set) var clearRequest: Int?
     private(set) var arrowShown = false
+    private(set) var stopFrameRequested = false
     private(set) var saved: [String: BikeCapabilityReport] = [:]
+    @ObservationIgnored private var checkedBike: UUID?
 
     @ObservationIgnored weak var host: AppModel?
     @ObservationIgnored private let file: RecordFile<[String: BikeCapabilityReport]>
@@ -144,18 +146,27 @@ final class BikeSetupModel {
     }
 
     func begin() {
+        checkedBike = host?.bike.rememberedBikeID
         report = BikeCapabilityReport(appVersion: appVersion, calibration: BikeCapabilityReport.calibration,
                                       statusProfile: host?.statusProfile?.rawValue, date: Date())
         message = nil
         clearRequest = nil
         arrowShown = false
+        stopFrameRequested = false
         step = .parked
     }
 
-    func cancel() {
-        host?.clearTestFrame()
-        step = .parked
-        message = nil
+    func appeared() {
+        if step == .parked || (checkedBike != nil && checkedBike != host?.bike.rememberedBikeID) { begin() }
+    }
+
+    func disappeared() {
+        host?.stopTestFrame()
+    }
+
+    func restart() {
+        disappeared()
+        begin()
     }
 
     /// Moves on; refused while a required observation is missing.
@@ -168,6 +179,7 @@ final class BikeSetupModel {
         case .connect:
             guard host.bike.state.isReady else { return message = "Connect to the bike on the Bike tab first." }
             if case .ready(let info) = host.bike.state {
+                checkedBike = host.bike.rememberedBikeID
                 report.gatt = .pass
                 report.writeMode = info.navigationWriteMode == .withResponse ? "acknowledged" : "unacknowledged"
                 report.maximumWrite = info.maximumWriteLength
@@ -235,6 +247,7 @@ final class BikeSetupModel {
         guard let host, allowed(host) else { return }
         host.sendTestFrame(.turnRight, stepMetres: 300)
         arrowShown = true
+        stopFrameRequested = false
         report.arrowAppeared = .notRun
         report.stopFrameVisual = .notRun
     }
@@ -250,11 +263,13 @@ final class BikeSetupModel {
             message = "First confirm the arrow appeared."
             return
         }
-        host.clearTestFrame()
+        message = host.clearTestFrame()
+        stopFrameRequested = message == nil
+        if stopFrameRequested { report.stopFrameVisual = .notRun }
     }
 
     func observeStopFrame(_ observation: SetupObservation) {
-        guard report.arrowAppeared == .pass else { return }
+        guard report.arrowAppeared == .pass, stopFrameRequested else { return }
         report.stopFrameVisual = observation
     }
 

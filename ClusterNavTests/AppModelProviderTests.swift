@@ -420,7 +420,7 @@ struct AppModelProviderTests {
         #expect(model.console.entries.first?.text == "Refused: A route is open on the Ride tab (Choose a route).")
         model.endRideForDiagnostics()
         #expect(model.diagnosticsLockReason == nil)
-        #expect(model.clearTestFrame() == nil)
+        #expect(model.clearTestFrame() == "Bike not connected.")
     }
 
     @Test func callPresetsPauseTheAppsStatusPacketsUntilCallEnded() throws {

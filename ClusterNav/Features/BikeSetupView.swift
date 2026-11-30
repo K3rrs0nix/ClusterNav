@@ -25,14 +25,14 @@ struct BikeSetupView: View {
                     Button("Next") { setup.next() }
                         .buttonStyle(.borderedProminent)
                         .accessibilityIdentifier("setupNext")
-                    Button("Start over", role: .destructive) { setup.cancel(); setup.begin() }
                 }
             }
+            Button("Start over", role: .destructive) { setup.restart() }
         }
         .navigationTitle("Check this bike")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { if setup.step == .parked { setup.begin() } }
-        .onDisappear { setup.cancel() }
+        .onAppear { setup.appeared() }
+        .onDisappear { setup.disappeared() }
     }
 
     @ViewBuilder
@@ -73,8 +73,10 @@ struct BikeSetupView: View {
             }
             if setup.report.arrowAppeared == .pass {
                 Button("2. Turn navigation off") { setup.turnNavigationOff() }
-                ObservationPicker(title: "Did the arrow disappear?", value: setup.report.stopFrameVisual) {
-                    setup.observeStopFrame($0)
+                if setup.stopFrameRequested {
+                    ObservationPicker(title: "Did the arrow disappear?", value: setup.report.stopFrameVisual) {
+                        setup.observeStopFrame($0)
+                    }
                 }
             } else if setup.report.arrowAppeared != .notRun {
                 Text("Without seeing the arrow, whether it disappears can't be checked: recorded as inconclusive.")

@@ -362,19 +362,18 @@ struct ReviewRegressionTests {
     // MARK: M8 wizard evidence
 
     @Test func m8WizardDoesNotPassOnAnOldClear() {
+        let h = RideHarness()
         let transport = RecordingTransport()
-        let clock = ManualClock()
-        let coordinator = SessionCoordinator(clock: clock)
-        let pump = ClusterWritePump(transport: transport, clock: clock, link: ClusterLinkInfo(
-            navigationWriteMode: .withResponse, statusWriteMode: .withResponse, maximumWriteLength: 244))
-        coordinator.linkReady(pump)
+        let pump = h.attachBike(transport)
         pump.didCompleteWrite(on: .navigation, success: true)
-        #expect(coordinator.delivery == .clearTransportAcknowledged, "a clear from link setup")
-        let id = coordinator.requestFreshClear()!
-        #expect(transport.writes.count == 2, "a brand-new clear was sent")
-        #expect(coordinator.clearRequestOutcome(id) == nil, "unanswered: not a pass")
+        let setup = h.model.setup
+        setup.sendClear()
+        #expect(transport.writes == [TbtFrame.stop(), TbtFrame.stop()], "a brand-new clear was sent")
+        setup.refreshClear()
+        #expect(setup.report.clearTransport == .notRun, "the link's earlier acknowledgement doesn't count")
         pump.didCompleteWrite(on: .navigation, success: true)
-        #expect(coordinator.clearRequestOutcome(id) == .clearTransportAcknowledged)
+        setup.refreshClear()
+        #expect(setup.report.clearTransport == .pass)
     }
 
     @Test func m8DisappearanceNeedsAnObservedArrow() {

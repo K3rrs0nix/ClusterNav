@@ -157,7 +157,7 @@ final class BluetoothConsole {
 
     func stop() {
         setPolling(false)
-        host?.clearTestFrame()
+        host?.stopTestFrame()
         host?.holdStatusForConsole(false)
     }
 

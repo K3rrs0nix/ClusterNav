@@ -1520,8 +1520,14 @@ final class AppModel {
     @discardableResult
     func clearTestFrame() -> String? {
         if let reason = diagnosticsLockReason { return reason }
-        coordinator.clearDiagnosticFrame()
+        guard bike.state.isReady else { return "Bike not connected." }
+        guard coordinator.requestFreshClear() != nil else { return "The clear couldn't be sent." }
         return nil
+    }
+
+    /// Leaving bench tools should stop a running test, without sending another clear if it already ended.
+    func stopTestFrame() {
+        if coordinator.isShowingDiagnosticFrame { coordinator.stopDiagnosticFrame() }
     }
 
     /// Bench probe for the unproven roundabout nibble: roundabout icon plus a raw 0-15

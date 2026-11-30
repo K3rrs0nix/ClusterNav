@@ -468,6 +468,44 @@ struct VoiceAdapterTests {
 
 @MainActor
 struct BikeSetupTests {
+    @Test func wizardAndConsoleSendAFreshStopEvenAfterTheTestArrowExpired() {
+        let h = RideHarness()
+        let transport = RecordingTransport()
+        let pump = h.attachBike(transport)
+        func answerWrites() {
+            while pump.hasWriteInFlight { pump.didCompleteWrite(on: .navigation, success: true) }
+        }
+        answerWrites()
+        let setup = h.model.setup
+        setup.appeared()
+        setup.next() // parked -> connect
+        setup.next() // connect -> link
+        #expect(setup.step == .link && setup.report.gatt == .pass)
+        let report = setup.report
+        setup.disappeared()
+        setup.appeared()
+        #expect(setup.step == .link && setup.report == report)
+        setup.next()
+        setup.sendClear()
+        answerWrites()
+        setup.next()
+        for sample in BikeSetupModel.samples { setup.observe(sample, .pass) }
+        setup.next()
+        #expect(setup.step == .stopFrame)
+        setup.showArrow()
+        answerWrites()
+        setup.observeArrow(.pass)
+        h.wait(6)
+        answerWrites()
+        let cleared = transport.writes.count
+        #expect(transport.writes.last == TbtFrame.stop())
+        setup.turnNavigationOff()
+        #expect(setup.stopFrameRequested && transport.writes.count == cleared + 1 && transport.writes.last == TbtFrame.stop())
+        answerWrites()
+        h.model.console.clearDashboard()
+        #expect(transport.writes.count == cleared + 2 && transport.writes.last == TbtFrame.stop())
+    }
+
     @Test func visualStepsNeedTheRidersAnswer() {
         let h = RideHarness()
         let setup = h.model.setup
