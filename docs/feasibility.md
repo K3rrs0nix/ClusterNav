@@ -1,6 +1,6 @@
 # ClusterNav: Google Navigation feasibility
 
-**Read date: 2026-11-11. GATE-1 OPEN/blocked pending reply.** This is documentary research, not Google approval or a device/routing test. Google live activation remains blocked by GATE-1 and GATE-2. Source IDs and full URLs are in the [evidence register](../.omo/evidence/n250-ios-navigation/task-02-feasibility.md).
+**Read date: 2026-11-11. GATE-1 OPEN/blocked pending reply.** This is documentary research, not Google approval or a device/routing test. Google live activation remains blocked by GATE-1 and GATE-2. Source IDs and full URLs are in the [evidence register](#evidence-register).
 
 ## Verified facts
 
@@ -75,3 +75,32 @@ Thank you.
 | Billing setup accepted | TBD |
 
 **GATE-1 OPEN/blocked pending reply.** The current text does not establish permission for this intended use. If eligibility or acceptable cost exposure cannot be settled, the owner-approved direction is task 19: Apple MapKit, explicitly labelled **car-profile routing**. The owner confirms the switch; it is not automatic, and this research does not implement it.
+
+## Evidence register
+
+Source URLs from the local 2026-11-11 research record for this document and the [cost model](cost-model.md). These are historical references, not a new check of current terms, pricing, eligibility or account settings.
+
+| ID | Source |
+| --- | --- |
+| G1 | [Navigation-only feed](https://developers.google.com/maps/documentation/navigation/ios-sdk/nav-only-feed) |
+| G2 | [Navigation SDK policies](https://developers.google.com/maps/documentation/navigation/ios-sdk/policies) |
+| G3 | [Navigation SDK pricing](https://developers.google.com/maps/documentation/navigation/ios-sdk/pricing) |
+| G4 | [Global pricing](https://developers.google.com/maps/billing-and-pricing/pricing) |
+| G5 | [India pricing](https://developers.google.com/maps/billing-and-pricing/pricing-india) |
+| G6 | [Cost management](https://developers.google.com/maps/billing-and-pricing/manage-costs) |
+| G7 | [Cloud setup](https://developers.google.com/maps/documentation/navigation/ios-sdk/cloud-setup) redirected to [Get an API key](https://developers.google.com/maps/documentation/navigation/ios-sdk/get-api-key) in the original check |
+| G8 | [Navigation travel mode](https://developers.google.com/maps/documentation/navigation/ios-sdk/reference/objc/Enums/GMSNavigationTravelMode) |
+| G9 | [Navigation SDK coverage](https://developers.google.com/maps/documentation/navigation/ios-sdk/coverage-nav-sdk) |
+| T1 | [Maps Platform terms](https://cloud.google.com/maps-platform/terms) |
+| T2 | [Maps service terms](https://cloud.google.com/maps-platform/terms/maps-service-terms) |
+| F1 | [Navigation SDK FAQ](https://developers.google.com/maps/documentation/navigation/ios-sdk/faq) |
+| S1 | [iOS setup overview](https://developers.google.com/maps/documentation/navigation/ios-sdk/setup-overview) |
+| S2 | [Xcode setup](https://developers.google.com/maps/documentation/navigation/ios-sdk/xcode-setup) |
+| S3 | [iOS release notes](https://developers.google.com/maps/documentation/navigation/ios-sdk/release-notes) |
+| C1 | [Maps Platform coverage](https://developers.google.com/maps/coverage) |
+| B1 | [Routes SKU definitions](https://developers.google.com/maps/billing-and-pricing/sku-details/routes) |
+| B2 | [Maps SKU definitions](https://developers.google.com/maps/billing-and-pricing/sku-details/maps) |
+| B3 | [Pay-as-you-go model](https://developers.google.com/maps/billing-and-pricing/pay-as-you-go) |
+| B4 | [Billing overview](https://developers.google.com/maps/billing-and-pricing/overview) |
+| B5 | [India billing overview](https://developers.google.com/maps/billing-and-pricing/india-overview) |
+| B6 | [GMSNavigator reference](https://developers.google.com/maps/documentation/navigation/ios-sdk/reference/objc/Classes/GMSNavigator) |
