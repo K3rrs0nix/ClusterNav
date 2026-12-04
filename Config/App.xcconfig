@@ -5,7 +5,9 @@ N250_NAV_PROVIDER = apple
 N250_DEVELOPMENT_TEAM =
 N250_GOOGLE_API_KEY =
 N250_LIVE_NAVIGATION_AUTHORIZED = NO
-N250_STATUS_PROFILE =
+// legacy55 confirmed on a Venezuelan Pulsar N250 UG 2026 LCD cluster (parked, 2026-12-04):
+// phone battery and signal bars shown; arrow, distance and ETA displayed.
+N250_STATUS_PROFILE = legacy55
 // right (e.g. Venezuela, Americas, Europe: anticlockwise roundabouts, U-turns to the left)
 // or left (e.g. India: clockwise roundabouts, U-turns to the right).
 N250_DRIVING_SIDE = right
