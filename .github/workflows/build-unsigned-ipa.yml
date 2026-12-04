@@ -17,7 +17,13 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-latest
+    # Several runner pools at once: free macOS runners often queue, and whichever
+    # pool has a free machine first produces the IPA. All have Xcode 26+.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel, macos-26]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -84,7 +90,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ClusterNav-unsigned-ipa
+          name: ClusterNav-unsigned-ipa-${{ matrix.os }}
           path: |
             *.ipa
             ipa.sha256
@@ -94,5 +100,5 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: build-log
+          name: build-log-${{ matrix.os }}
           path: build.log
