@@ -40,13 +40,16 @@ jobs:
         continue-on-error: true
         run: swift test
 
-      - name: Build app for iPhone (unsigned, Release)
+      # Debug (-Onone): the Release optimizer in Xcode 26.x (Swift 6.3) crashes in IRGen
+      # on a reabstraction thunk in BikeSetupView. Debug is also the configuration the
+      # upstream author installs on device.
+      - name: Build app for iPhone (unsigned, Debug)
         run: |
           set +e
           xcodebuild build \
             -project ClusterNav.xcodeproj \
             -scheme ClusterNav \
-            -configuration Release \
+            -configuration Debug \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
@@ -66,12 +69,12 @@ jobs:
             exit $status
           fi
           grep -E "BUILD SUCCEEDED" build.log
-          test -x build/Build/Products/Release-iphoneos/ClusterNav.app/ClusterNav
+          test -x build/Build/Products/Debug-iphoneos/ClusterNav.app/ClusterNav
 
       - name: Package .ipa
         run: |
           mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/ClusterNav.app Payload/
+          cp -R build/Build/Products/Debug-iphoneos/ClusterNav.app Payload/
           SHORT_SHA=${GITHUB_SHA::7}
           zip -qry "ClusterNav-unsigned-${SHORT_SHA}.ipa" Payload
           ls -lh *.ipa
