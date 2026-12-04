@@ -6,6 +6,9 @@ N250_DEVELOPMENT_TEAM =
 N250_GOOGLE_API_KEY =
 N250_LIVE_NAVIGATION_AUTHORIZED = NO
 N250_STATUS_PROFILE =
+// right (e.g. Venezuela, Americas, Europe: anticlockwise roundabouts, U-turns to the left)
+// or left (e.g. India: clockwise roundabouts, U-turns to the right).
+N250_DRIVING_SIDE = right
 
 // Machine-local overrides (ignored by version control). Copy Local.example.xcconfig.
 #include? "Local.xcconfig"

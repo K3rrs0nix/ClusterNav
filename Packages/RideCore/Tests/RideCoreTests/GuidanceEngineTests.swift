@@ -39,6 +39,23 @@ struct ManeuverClassifierTests {
         #expect(ManeuverClassifier.cues("Gire à direita").kind == nil)
     }
 
+    @Test func readsSpanishCues() {
+        #expect(ManeuverClassifier.cues("Gira a la derecha hacia Avenida Izquierda") == .init(kind: .turn, side: .right))
+        #expect(ManeuverClassifier.cues("Gira a la izquierda por Calle Derecha") == .init(kind: .turn, side: .left))
+        #expect(ManeuverClassifier.cues("Mantente a la izquierda en la bifurcación") == .init(kind: .keep, side: .left))
+        let roundabout = ManeuverClassifier.cues("En la rotonda, toma la segunda salida hacia Av. Bolívar")
+        #expect(roundabout.kind == .roundabout)
+        #expect(roundabout.exit == 2)
+        #expect(ManeuverClassifier.cues("En la redoma, continúa recto").continues)
+        #expect(ManeuverClassifier.cues("Haz un cambio de sentido").kind == .uTurn)
+        #expect(ManeuverClassifier.cues("El destino está a tu derecha").kind == .arrive)
+        #expect(ManeuverClassifier.cues("Toma la salida 4 hacia Caracas").kind == .ramp)
+        #expect(ManeuverClassifier.cues("Gira ligeramente a la derecha") == .init(kind: .slight, side: .right))
+        #expect(ManeuverClassifier.cues("Gira pronunciadamente a la izquierda") == .init(kind: .sharp, side: .left))
+        #expect(classify("Gira a la derecha hacia X", near: 88, side: .right).0 == .turnRight)
+        #expect(classify("Gira a la izquierda hacia X", near: 88, side: .right).0 != .turnLeft)
+    }
+
     @Test func geometryAndTextAgree() {
         #expect(classify("Turn right onto X", near: 88).0 == .turnRight)
         #expect(classify("Turn left onto X", near: -92).0 == .turnLeft)

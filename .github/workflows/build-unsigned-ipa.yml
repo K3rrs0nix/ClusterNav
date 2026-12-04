@@ -1,0 +1,81 @@
+# Builds ClusterNav on a macOS runner and publishes an UNSIGNED .ipa as a
+# downloadable artifact. The .ipa must be signed on install (e.g. Sideloadly
+# with a personal Apple ID). No signing values or keys are used here.
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest Xcode 26+
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_2[6-9]*.app 2>/dev/null | sort -V | tail -1)
+          if [ -z "$XCODE" ]; then echo "No Xcode 26+ on this runner"; ls /Applications; exit 1; fi
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: RideCore tests (protocol encoders, guidance engine)
+        working-directory: Packages/RideCore
+        continue-on-error: true
+        run: swift test
+
+      - name: Build app for iPhone (unsigned, Release)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project ClusterNav.xcodeproj \
+            -scheme ClusterNav \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            | tee build.log | grep -E "error:|warning: .*ClusterNav|BUILD (SUCCEEDED|FAILED)" || true
+          test -d build/Build/Products/Release-iphoneos/ClusterNav.app
+
+      - name: Package .ipa
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/ClusterNav.app Payload/
+          SHORT_SHA=${GITHUB_SHA::7}
+          zip -qry "ClusterNav-unsigned-${SHORT_SHA}.ipa" Payload
+          ls -lh *.ipa
+          shasum -a 256 *.ipa | tee ipa.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ClusterNav-unsigned-ipa
+          path: |
+            *.ipa
+            ipa.sha256
+          retention-days: 14
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log

@@ -82,8 +82,13 @@ final class AppleNavigationProvider: NSObject, LiveNavigationProvider {
     /// Counts and error codes only; never coordinates or place names.
     nonisolated private static let log = Logger(subsystem: "com.n250ride", category: "routing")
 
+    /// Guidance settings for every engine this provider builds (driving side).
+    private let guidance: GuidanceEngineConfiguration
+
     init(clock: RideClock, timers: RideTimers, defaults: UserDefaults = .standard,
-         location: LocationClient? = nil, directions: DirectionsClient? = nil) {
+         location: LocationClient? = nil, directions: DirectionsClient? = nil,
+         guidance: GuidanceEngineConfiguration = GuidanceEngineConfiguration()) {
+        self.guidance = guidance
         self.clock = clock
         self.timers = timers
         self.defaults = defaults
@@ -143,7 +148,8 @@ final class AppleNavigationProvider: NSObject, LiveNavigationProvider {
                 switch result {
                 case .success(let candidates):
                     let usable = candidates.filter {
-                        GuidanceEngine(route: $0.route, session: request.session, generation: request.generation) != nil
+                        GuidanceEngine(route: $0.route, session: request.session, generation: request.generation,
+                                       configuration: self.guidance) != nil
                     }
                     guard !usable.isEmpty else {
                         completion(.failure(.other("empty route")))
@@ -176,7 +182,7 @@ final class AppleNavigationProvider: NSObject, LiveNavigationProvider {
 
     func rehearsalSteps(_ handle: PreparedRouteHandle, option: RouteOption.ID) -> [GuidanceStep] {
         guard let candidate = prepared[handle]?.candidates.first(where: { $0.option.id == option }) else { return [] }
-        return RouteRehearsal.steps(for: candidate.route)
+        return RouteRehearsal.steps(for: candidate.route, configuration: guidance)
     }
 
     func routeLine(_ handle: PreparedRouteHandle, option: RouteOption.ID) -> [Coordinate] {
@@ -202,7 +208,8 @@ final class AppleNavigationProvider: NSObject, LiveNavigationProvider {
     func commitPreparedRoute(_ handle: PreparedRouteHandle, option: RouteOption.ID) -> Bool {
         guard let p = prepared[handle], let candidate = p.candidates.first(where: { $0.option.id == option }),
               let engine = GuidanceEngine(route: candidate.route, session: p.request.session,
-                                          generation: p.request.generation) else { return false }
+                                          generation: p.request.generation,
+                                          configuration: guidance) else { return false }
         active = Active(engine: engine, candidate: candidate)
         prepared = [:]
         previewing = nil

@@ -163,7 +163,7 @@ Neither suite validates road safety or physical-cluster compatibility. In the [r
 - Auto-reconnect makes up to 20 attempts (about 9½ minutes if every connection attempt times out). After that, use **Bike → Connect** while parked.
 - Real helmet or earphone voice output and sharing from another app's Share sheet still need device testing.
 - ETA is Apple's route time scaled by remaining distance. Traffic is not refreshed until a reroute.
-- Guidance supports **left-hand traffic only**. Maneuver classification uses English instructions, with a more conservative geometry fallback for other languages.
+- The driving side is a build setting, `N250_DRIVING_SIDE` in `Config/App.xcconfig` (`right` in this fork, for right-hand traffic such as Venezuela; upstream assumed `left`). Right-hand guidance has not been ridden. Maneuver classification reads English and Spanish instructions, with a more conservative geometry fallback for other languages.
 - iOS does not let this app answer phone calls or read caller names.
 
 ## Documentation

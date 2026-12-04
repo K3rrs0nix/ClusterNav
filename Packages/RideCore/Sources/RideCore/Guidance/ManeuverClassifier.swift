@@ -55,8 +55,46 @@ public enum ManeuverClassifier {
     static let bendDisagreement = 60.0
     static let bendDisagreementWithoutText = 25.0
 
+    /// Spanish instruction wording (Apple Maps with a Spanish device language) mapped
+    /// to the English cue words below. Applied after folding case and accents, on
+    /// whole words, so English text passes through unchanged. Order matters: longer
+    /// phrases first.
+    static let spanishCues: [(String, String)] = [
+        (" en direccion a ", " toward "), (" en direccion al ", " toward "), (" hacia ", " toward "),
+        (" por ", " onto "),
+        (" cambio de sentido ", " u-turn "), (" media vuelta ", " u-turn "), (" vuelta en u ", " u-turn "),
+        (" giro en u ", " u-turn "), (" retorno ", " u-turn "),
+        (" rotonda ", " roundabout "), (" glorieta ", " roundabout "), (" redoma ", " roundabout "),
+        (" has llegado ", " arrive "), (" llegaras ", " arrive "), (" llegada ", " arrive "),
+        (" destino ", " destination "),
+        (" mantente ", " keep "), (" mantengase ", " keep "), (" mantenerse ", " keep "), (" permanece ", " keep "),
+        (" incorporate ", " merge "), (" incorporese ", " merge "), (" incorporarse ", " merge "),
+        (" salida ", " exit "), (" rampa ", " ramp "), (" acceso ", " ramp "),
+        (" pronunciadamente ", " sharp "), (" cerrado ", " sharp "), (" cerrada ", " sharp "),
+        (" ligeramente ", " slight "), (" levemente ", " slight "), (" suavemente ", " slight "),
+        (" gira ", " turn "), (" girar ", " turn "), (" dobla ", " turn "), (" doble ", " turn "),
+        (" continua ", " continue "), (" sigue ", " continue "), (" siga ", " continue "),
+        (" todo recto ", " straight "), (" recto ", " straight "), (" derecho ", " straight "),
+        (" dirigete ", " head "), (" dirijase ", " head "),
+        (" izquierda ", " left "), (" derecha ", " right "),
+        (" primera ", " first "), (" segunda ", " second "), (" tercera ", " third "), (" cuarta ", " fourth "),
+        (" quinta ", " fifth "), (" sexta ", " sixth "), (" septima ", " seventh "), (" octava ", " eighth "),
+    ]
+
+    static func normalised(_ instructions: String) -> String {
+        let folded = instructions.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        var text = " " + folded.map { $0.isLetter || $0.isNumber || $0 == "-" ? String($0) : " " }.joined() + " "
+        // Keep single spaces so whole-word phrases match.
+        while text.contains("  ") { text = text.replacingOccurrences(of: "  ", with: " ") }
+        for (spanish, english) in spanishCues {
+            // Repeat so adjacent matches sharing a space are all replaced.
+            while text.contains(spanish) { text = text.replacingOccurrences(of: spanish, with: english) }
+        }
+        return text
+    }
+
     public static func cues(_ instructions: String) -> Cues {
-        var text = " " + instructions.lowercased() + " "
+        var text = normalised(instructions)
         for clause in [" onto ", " toward ", " towards ", " on to "] {
             if let range = text.range(of: clause) { text = String(text[..<range.lowerBound]) + " " }
         }

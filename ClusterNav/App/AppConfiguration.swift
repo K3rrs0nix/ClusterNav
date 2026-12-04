@@ -16,6 +16,8 @@ struct AppConfiguration {
     var liveNavigationAuthorized: Bool
     /// Set only after the N250 bench test proves a profile (task 9).
     var provenStatusProfile: GeneralStatusProfile?
+    /// Side of the road traffic keeps to; sets roundabout circulation and U-turn side.
+    var drivingSide: DrivingSide = .left
 
     var liveRoutePolicy: RouteRequestPolicy {
         switch navigationProvider {
@@ -37,7 +39,8 @@ struct AppConfiguration {
             navigationProvider: (info["N250NavigationProvider"] as? String).flatMap(NavigationProviderKind.init) ?? .apple,
             googleAPIKey: key.isEmpty || key.hasPrefix("$(") ? nil : key,
             liveNavigationAuthorized: (info["N250LiveNavigationAuthorized"] as? String) == "YES",
-            provenStatusProfile: (info["N250StatusProfile"] as? String).flatMap(GeneralStatusProfile.init(rawValue:))
+            provenStatusProfile: (info["N250StatusProfile"] as? String).flatMap(GeneralStatusProfile.init(rawValue:)),
+            drivingSide: (info["N250DrivingSide"] as? String).flatMap(DrivingSide.init(rawValue:)) ?? .left
         )
     }
 }

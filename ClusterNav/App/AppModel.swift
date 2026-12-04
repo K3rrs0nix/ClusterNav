@@ -339,7 +339,8 @@ final class AppModel {
                                      timers: RideTimers) -> LiveNavigationProvider? {
         switch configuration.navigationProvider {
         case .apple:
-            return AppleNavigationProvider(clock: clock, timers: timers)
+            return AppleNavigationProvider(clock: clock, timers: timers,
+                                           guidance: GuidanceEngineConfiguration(drivingSide: configuration.drivingSide))
         case .google:
             #if canImport(GoogleNavigation)
             if case .metered = configuration.liveRoutePolicy, let key = configuration.googleAPIKey,
