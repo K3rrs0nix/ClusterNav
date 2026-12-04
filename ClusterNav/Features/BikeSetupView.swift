@@ -115,7 +115,9 @@ private struct ObservationPicker: View {
     let set: @MainActor @Sendable (SetupObservation) -> Void
 
     var body: some View {
-        Picker(title, selection: Binding(get: { value }, set: set)) {
+        // A closure literal, not the stored function value: converting `set` directly to
+        // Binding's setter type crashes the Swift 6.3 compiler (IRGen, reabstraction thunk).
+        Picker(title, selection: Binding(get: { value }, set: { newValue in set(newValue) })) {
             Text("Yes").tag(SetupObservation.pass)
             Text("No").tag(SetupObservation.fail)
             Text("Not sure").tag(SetupObservation.inconclusive)
