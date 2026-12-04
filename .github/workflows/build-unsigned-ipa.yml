@@ -42,7 +42,7 @@ jobs:
 
       - name: Build app for iPhone (unsigned, Release)
         run: |
-          set -o pipefail
+          set +e
           xcodebuild build \
             -project ClusterNav.xcodeproj \
             -scheme ClusterNav \
@@ -53,8 +53,20 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM="" \
-            | tee build.log | grep -E "error:|warning: .*ClusterNav|BUILD (SUCCEEDED|FAILED)" || true
-          test -d build/Build/Products/Release-iphoneos/ClusterNav.app
+            > build.log 2>&1
+          status=$?
+          set -e
+          if [ $status -ne 0 ]; then
+            echo "::group::Errors"
+            grep -nE "error|failed|Failed|FAILED" build.log | grep -v "^.*warning" | head -80 || true
+            echo "::endgroup::"
+            echo "::group::Last 120 lines"
+            tail -120 build.log
+            echo "::endgroup::"
+            exit $status
+          fi
+          grep -E "BUILD SUCCEEDED" build.log
+          test -x build/Build/Products/Release-iphoneos/ClusterNav.app/ClusterNav
 
       - name: Package .ipa
         run: |
@@ -63,6 +75,8 @@ jobs:
           SHORT_SHA=${GITHUB_SHA::7}
           zip -qry "ClusterNav-unsigned-${SHORT_SHA}.ipa" Payload
           ls -lh *.ipa
+          SIZE=$(stat -f%z "ClusterNav-unsigned-${SHORT_SHA}.ipa")
+          if [ "$SIZE" -lt 1000000 ]; then echo "IPA too small ($SIZE bytes): build output missing"; exit 1; fi
           shasum -a 256 *.ipa | tee ipa.sha256
 
       - uses: actions/upload-artifact@v4
@@ -73,8 +87,8 @@ jobs:
             ipa.sha256
           retention-days: 14
 
-      - name: Upload build log on failure
-        if: failure()
+      - name: Upload build log
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: build-log
